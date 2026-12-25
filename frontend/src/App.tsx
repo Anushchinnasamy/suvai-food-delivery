@@ -7,7 +7,7 @@ import { OrdersScreen } from './pages/OrdersScreen';
 import { FavouritesScreen } from './pages/FavouritesScreen';
 import { TrackingScreen } from './pages/TrackingScreen';
 import { ProfileScreen, type ProfileSection } from './pages/ProfileScreen';
-import type { NavTab } from './components/BottomNav';
+import { BottomNav, type NavTab } from './components/BottomNav';
 import { CartScreen, type CartPageItem } from './pages/CartScreen';
 import { AppHeader } from './components/AppHeader';
 import { AiTasteAssistant } from './components/AiTasteAssistant';
@@ -439,7 +439,7 @@ export default function App() {
       onBack={goBack} onPlaced={(order) => void handlePlaced(order)}
       onHome={() => replace({ kind: 'home' }, [])}
       onTrack={(orderCode) => replace({ kind: 'tracking', orderCode }, [{ kind: 'home' }, { kind: 'orders' }])}
-      onOrders={() => replace({ kind: 'orders' }, [{ kind: 'home' }])} /></div></>;
+      onOrders={() => replace({ kind: 'orders' }, [{ kind: 'home' }])} /></div><BottomNav active="none" onNavigate={navigate} /></>;
   }
   if (view.kind === 'orders' && user) {
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><OrdersScreen
@@ -476,12 +476,12 @@ export default function App() {
       items={cartItems} bill={bill} restaurantId={cartRestaurantId} restaurantName={restaurantName}
       loggedIn={!!user} busyDishId={qtyBusyDishId} onLogin={() => go({ kind: 'auth' })} onQty={cartQty} onClear={clearCart} onCheckout={checkout}
       onAddMore={() => cartRestaurantId ? go({ kind: 'menu', restaurantId: cartRestaurantId }) : go({ kind: 'home' })}
-      onBrowse={() => go({ kind: 'home' })} onAddDish={(dish, restaurant) => handleQty(dish, restaurant, 1)} /></div></>;
+      onBrowse={() => go({ kind: 'home' })} onAddDish={(dish, restaurant) => handleQty(dish, restaurant, 1)} /></div><BottomNav active="none" onNavigate={navigate} /></>;
   }
   if (view.kind === 'menu') {
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><MenuScreen restaurantId={view.restaurantId} onBack={goBack}
       quantities={quantities} onQty={handleQty} onViewCart={openCart} loggedIn={!!user} busyDishId={qtyBusyDishId}
-      cartCount={cartCount} cartTotal={bill.itemSubtotal} /></div></>;
+      cartCount={cartCount} cartTotal={bill.itemSubtotal} /></div><BottomNav active="none" onNavigate={navigate} /></>;
   }
   return (
     <>{overlays}

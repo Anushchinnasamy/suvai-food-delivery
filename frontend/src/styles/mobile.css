@@ -895,3 +895,31 @@
   }
   section.h-\[36dvh\] h2 { font-size: 2.25rem !important; }
 }
+
+/* ===== Bottom tab bar: static/fixed on every main screen =====
+   Nav is portalled to <body> (see BottomNav.tsx) so the screen
+   entrance transform cannot anchor it to the page bottom. */
+@media (max-width: 767px) {
+  nav.suvai-bottom-nav {
+    position: fixed !important;
+    left: 0 !important; right: 0 !important; bottom: 0 !important;
+    z-index: 50 !important;
+    background: rgb(var(--suvai-cream)) !important;
+    border-top: 1px solid rgb(var(--suvai-border) / .8);
+    box-shadow: 0 -8px 24px rgba(0,0,0,.18);
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+  }
+  /* Content clearance: last items/CTAs never hide behind the bar */
+  main, #root > div {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  /* Menu/cart/checkout sticky CTA bars sit directly above the tab bar */
+  .fixed.bottom-0.z-40 {
+    bottom: calc(3.25rem + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 49 !important;
+  }
+  /* AI FAB stays above the tab bar */
+  .fixed.bottom-\[7\.5rem\] {
+    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
