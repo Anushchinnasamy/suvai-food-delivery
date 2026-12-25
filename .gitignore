@@ -1,0 +1,24 @@
+# Java / Maven
+target/
+*.class
+
+# Node / Vite
+node_modules/
+dist/
+.npm
+
+# Env / secrets
+.env
+.env.local
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Logs
+*.log
+
+*.trace.db
+*.tsbuildinfo

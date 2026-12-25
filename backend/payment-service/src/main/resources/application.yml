@@ -1,0 +1,30 @@
+server:
+  port: ${PAYMENT_PORT:8085}
+spring:
+  application:
+    name: payment-service
+  datasource:
+    url: ${PAYMENT_DB_URL:jdbc:postgresql://localhost:5432/payment_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+suvai:
+  payment:
+    # razorpay | simulated; blank = razorpay when keys present, else simulated.
+    provider: ${PAYMENT_PROVIDER:}
+    razorpay:
+      key-id: ${RAZORPAY_KEY_ID:}
+      key-secret: ${RAZORPAY_KEY_SECRET:}
+      webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+  order:
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8084}

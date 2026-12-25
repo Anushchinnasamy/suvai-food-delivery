@@ -1,0 +1,23 @@
+server:
+  port: ${TRACKING_PORT:8086}
+spring:
+  application:
+    name: tracking-service
+  datasource:
+    url: ${TRACKING_DB_URL:jdbc:postgresql://localhost:5432/tracking_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+suvai:
+  order:
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8084}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

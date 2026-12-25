@@ -1,0 +1,96 @@
+package com.suvai.gateway.filter;
+
+import com.suvai.common.correlation.CorrelationIds;
+import com.suvai.gateway.security.JwtValidator;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cloud.gateway.filter.GatewayFilterChain;
+import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.springframework.core.Ordered;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+
+/**
+ * Rejects unauthenticated requests except public paths:
+ * auth register/login/OTP/refresh, catalog browsing GETs, the catalog AI
+ * chat POST (exact path only; it only reads the public catalog), health
+ * checks and
+ * the payment provider config GET (safe fields only: provider, enabled,
+ * test-mode and the public Razorpay key id — never the secret).
+ * Valid tokens are forwarded as X-User-Id / X-User-Role headers.
+ */
+@Component
+public class JwtAuthFilter implements GlobalFilter, Ordered {
+
+    private static final List<String> PUBLIC_POST_PATHS = List.of(
+            "/api/v1/auth/register",
+            "/api/v1/auth/login",
+            "/api/v1/auth/refresh",
+            "/api/v1/auth/otp/request",
+            "/api/v1/auth/otp/verify",
+            // Razorpay webhook: no JWT; payment-service verifies the
+            // X-Razorpay-Signature HMAC before applying anything.
+            "/api/v1/payments/razorpay/webhook",
+            // AI food assistant: exact path only (no prefix), so any other
+            // catalog POST stays authenticated. It only searches the public
+            // catalog; rate limiting still applies.
+            "/api/v1/catalog/ai/chat"
+    );
+    private static final List<String> PUBLIC_GET_PREFIXES = List.of(
+            "/api/v1/catalog/",
+            "/actuator/health",
+            "/actuator/info"
+    );
+    // Exact paths only (no prefix match) so sibling payment routes such as
+    // /api/v1/payments/{id} and /by-order/{id} stay authenticated.
+    private static final List<String> PUBLIC_GET_PATHS = List.of(
+            "/api/v1/payments/config"
+    );
+
+    private final JwtValidator validator;
+
+    public JwtAuthFilter(@Value("${suvai.gateway.jwt.secret}") String secret) {
+        this.validator = new JwtValidator(secret);
+    }
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        var request = exchange.getRequest();
+        if (isPublic(request.getMethod(), request.getPath().value())) {
+            return chain.filter(exchange);
+        }
+        String authorization = request.getHeaders().getFirst("Authorization");
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            return ErrorResponses.write(exchange, HttpStatus.UNAUTHORIZED,
+                    "UNAUTHORIZED", "Missing or invalid Authorization header");
+        }
+        var claims = validator.validate(authorization.substring("Bearer ".length()).trim());
+        if (claims.isEmpty()) {
+            return ErrorResponses.write(exchange, HttpStatus.UNAUTHORIZED,
+                    "UNAUTHORIZED", "Token is invalid or expired");
+        }
+        ServerWebExchange mutated = exchange.mutate()
+                .request(r -> r.header(CorrelationIds.USER_ID_HEADER, claims.get().subject())
+                        .header(CorrelationIds.USER_ROLE_HEADER, claims.get().role().name()))
+                .build();
+        return chain.filter(mutated);
+    }
+
+    public static boolean isPublic(HttpMethod method, String path) {
+        if (method == HttpMethod.POST && PUBLIC_POST_PATHS.contains(path)) {
+            return true;
+        }
+        return method == HttpMethod.GET
+                && (PUBLIC_GET_PATHS.contains(path)
+                    || PUBLIC_GET_PREFIXES.stream().anyMatch(path::startsWith));
+    }
+
+    @Override
+    public int getOrder() {
+        return -80;
+    }
+}

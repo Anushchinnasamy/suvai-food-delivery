@@ -1,0 +1,33 @@
+server:
+  port: ${AUTH_PORT:8081}
+spring:
+  application:
+    name: auth-service
+  datasource:
+    url: ${AUTH_DB_URL:jdbc:postgresql://localhost:5432/auth_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+suvai:
+  auth:
+    jwt:
+      # Must match the gateway. Dev-only default; override JWT_SECRET anywhere real.
+      secret: ${JWT_SECRET:suvai-dev-only-secret-change-me-32chars!}
+      access-token-minutes: 15
+      refresh-token-days: 30
+    otp:
+      expiry-minutes: 5
+      max-attempts: 5
+      # Local/demo only: returns the simulated OTP in the API response.
+      # Set DEMO_OTP_ENABLED=false when a real SMS provider is connected.
+      demo-enabled: ${DEMO_OTP_ENABLED:true}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

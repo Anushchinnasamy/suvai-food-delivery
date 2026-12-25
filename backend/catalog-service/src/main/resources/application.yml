@@ -1,0 +1,32 @@
+server:
+  port: ${CATALOG_PORT:8082}
+spring:
+  application:
+    name: catalog-service
+  datasource:
+    url: ${CATALOG_DB_URL:jdbc:postgresql://localhost:5432/catalog_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+suvai:
+  catalog:
+    cache-ttl-seconds: ${CATALOG_CACHE_TTL_SECONDS:60}
+    seed-enabled: ${CATALOG_SEED_ENABLED:true}
+  ai:
+    gemini:
+      # Environment only (see setup-gemini.ps1 at the repo root). Never
+      # commit a key; blank means the AI chat uses its local fallback.
+      api-key: ${GEMINI_API_KEY:}
+      model: ${GEMINI_MODEL:gemini-2.0-flash}
+      timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:12}
+      base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com/v1beta}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

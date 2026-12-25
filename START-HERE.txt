@@ -1,0 +1,39 @@
+SUVAI - LATEST COMPLETE VERSION (25 Dec 2026, evening)
+======================================================
+This one zip contains EVERYTHING built today - home/menu/cart/checkout/
+profile/orders/favourites redesigns, South Indian time-based dishes,
+dark+light heritage theme, icon, loading + order animations, unique
+features (AI assistant, voice search, group order), and all fixes
+including the group-order Place button fix.
+
+You do NOT need any of today's small patch zips anymore.
+Keep this as your single latest copy / backup.
+
+HOW TO APPLY (one time)
+-----------------------
+1. Stop frontend (Ctrl+C in its PowerShell) - backend can stay running
+   for a frontend-only refresh, but a full restart is cleanest.
+2. Extract this zip INTO your existing folder:
+     C:\Users\<you>\suvai-microservices 3
+   Choose "Replace the files in the destination" when Windows asks.
+   Do NOT delete the old folder first - your database, .env and
+   Razorpay keys live outside these files and stay untouched.
+3. Start everything with the included script (from your home folder
+   or the project folder):
+     .\suvai.ps1 start
+   It starts PostgreSQL if needed, then all 9 backend services and
+   the frontend, skipping anything already running (no port errors).
+     .\suvai.ps1 status    -> one UP/DOWN table for everything
+     .\suvai.ps1 stop      -> stops Suvai services + frontend
+     .\suvai.ps1 restart   -> clean restart
+4. Open http://localhost:5173 and press Ctrl+Shift+R.
+
+Note: suvai.ps1 expects the project at $HOME\suvai-microservices 3,
+PostgreSQL at $HOME\tools\pgdata and Node at
+$HOME\tools\node-v22.14.0-win-x64 - your current setup.
+It has not been run on your laptop yet, so if any line errors,
+screenshot it and send it over.
+
+Verified before packing: frontend production build passes
+(59 modules). Backend unchanged from today's running version
+except today's catalog/payment fixes, already included.
