@@ -1,0 +1,623 @@
+envVarGroups:
+  - name: suvai-shared
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+databases:
+  - name: suvai-db
+    plan: free
+    databaseName: suvai
+    user: suvai
+services:
+  - type: web
+    name: suvai-api-gateway
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: api-gateway
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-auth
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: auth-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-catalog
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: catalog-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-cart
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: cart-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-order
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: order-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-payment
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: payment-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-tracking
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: tracking-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-notification
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: notification-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
+  - type: web
+    name: suvai-profile
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVarGroups:
+      - suvai-shared
+    envVars:
+      - key: MODULE
+        value: profile-service
+      - key: DB_HOST
+        fromDatabase:
+          name: suvai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: suvai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: suvai-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: suvai-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: suvai-db
+          property: password
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://suvai-food-delivery.vercel.app
+      - key: DEMO_OTP_ENABLED
+        value: "true"
+      - key: AUTH_SERVICE_URI
+        value: https://suvai-auth.onrender.com
+      - key: AUTH_SERVICE_URL
+        value: https://suvai-auth.onrender.com
+      - key: CATALOG_SERVICE_URI
+        value: https://suvai-catalog.onrender.com
+      - key: CATALOG_SERVICE_URL
+        value: https://suvai-catalog.onrender.com
+      - key: CART_SERVICE_URI
+        value: https://suvai-cart.onrender.com
+      - key: CART_SERVICE_URL
+        value: https://suvai-cart.onrender.com
+      - key: ORDER_SERVICE_URI
+        value: https://suvai-order.onrender.com
+      - key: ORDER_SERVICE_URL
+        value: https://suvai-order.onrender.com
+      - key: PAYMENT_SERVICE_URI
+        value: https://suvai-payment.onrender.com
+      - key: PAYMENT_SERVICE_URL
+        value: https://suvai-payment.onrender.com
+      - key: TRACKING_SERVICE_URI
+        value: https://suvai-tracking.onrender.com
+      - key: TRACKING_SERVICE_URL
+        value: https://suvai-tracking.onrender.com
+      - key: NOTIFICATION_SERVICE_URI
+        value: https://suvai-notification.onrender.com
+      - key: NOTIFICATION_SERVICE_URL
+        value: https://suvai-notification.onrender.com
+      - key: PROFILE_SERVICE_URI
+        value: https://suvai-profile.onrender.com
+      - key: PROFILE_SERVICE_URL
+        value: https://suvai-profile.onrender.com
