@@ -66,7 +66,7 @@ function Icon({ name, size = 20, className = '', filled = false }: {
 }
 
 /** Profile Design A: deep-green sidebar + heritage dashboard (Model 2). */
-export function ProfileScreen({ user, initialSection = 'main', onNavigate, onLogout, onOpenRestaurant, onUnreadChange, onSectionChange }: {
+export function ProfileScreen({ user, initialSection = 'main', onNavigate, onLogout, onOpenRestaurant, onUnreadChange, onSectionChange, onOpenDashboard }: {
   user: UserView;
   initialSection?: ProfileSection;
   onNavigate: (t: NavTab) => void;
@@ -74,6 +74,7 @@ export function ProfileScreen({ user, initialSection = 'main', onNavigate, onLog
   onOpenRestaurant: (id: number) => void;
   onUnreadChange?: () => void;
   onSectionChange?: (s: ProfileSection) => void;
+  onOpenDashboard?: (kind: 'admin' | 'restaurant' | 'delivery') => void;
 }) {
   const [section, setSectionState] = useState<ProfileSection>(initialSection);
   // Section changes are real navigation: App pushes them on the
@@ -124,6 +125,11 @@ export function ProfileScreen({ user, initialSection = 'main', onNavigate, onLog
     { icon: 'gift', label: 'Refer & Earn', target: 'refer' },
     { icon: 'gear', label: 'Settings', target: 'settings' },
     { icon: 'user', label: 'Profile', target: 'main' },
+    ...(onOpenDashboard ? [
+      { icon: 'shield' as IconName, label: 'Admin Dashboard', action: () => onOpenDashboard('admin') },
+      { icon: 'briefcase' as IconName, label: 'Restaurant Dashboard', action: () => onOpenDashboard('restaurant') },
+      { icon: 'scooter' as IconName, label: 'Delivery Dashboard', action: () => onOpenDashboard('delivery') },
+    ] : []),
   ];
   const isActive = (m: MenuItem) => m.target === section || (section === 'edit' && m.target === 'main');
   const go = (m: MenuItem) => (m.action ? m.action() : setSection(m.target ?? 'main'));
