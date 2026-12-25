@@ -12,6 +12,10 @@ import { CartScreen, type CartPageItem } from './pages/CartScreen';
 import { AppHeader } from './components/AppHeader';
 import { AiTasteAssistant } from './components/AiTasteAssistant';
 import { GroupOrderScreen } from './pages/GroupOrderScreen';
+import { AdminDashboard } from './pages/dashboards/AdminDashboard';
+import { RestaurantDashboard } from './pages/dashboards/RestaurantDashboard';
+import { DeliveryDashboard } from './pages/dashboards/DeliveryDashboard';
+import type { DashboardKind } from './pages/dashboards/shared';
 import { WelcomeSplash } from './components/WelcomeSplash';
 import { OrderPlacedCelebration } from './components/OrderPlacedCelebration';
 import { useAutoDismiss } from './hooks/useAutoDismiss';
@@ -21,7 +25,7 @@ import { localBill, type AreaView, type CartView, type DishView, type LocalCartI
 type View = { kind: 'auth' } | { kind: 'home' } | { kind: 'menu'; restaurantId: number }
   | { kind: 'cart' } | { kind: 'checkout' } | { kind: 'orders' } | { kind: 'favourites' } | { kind: 'tracking'; orderCode: string }
   | { kind: 'profile'; section: ProfileSection }
-  | { kind: 'group' };
+  | { kind: 'group' } | { kind: DashboardKind };
 const LOCAL_KEY = 'suvai.localCart';
 const PENDING_GROUP_KEY = 'suvai.pendingGroupCode';
 function loadLocal(): LocalCartItem[] {
@@ -30,7 +34,11 @@ function loadLocal(): LocalCartItem[] {
 
 export default function App() {
   const [user, setUser] = useState<UserView | null>(() => currentUser());
-  const [view, setView] = useState<View>({ kind: 'home' });
+  const [view, setView] = useState<View>(() => {
+    const hash = window.location.hash.replace('#', '');
+    return hash === 'admin' || hash === 'restaurant' || hash === 'delivery'
+      ? { kind: hash } : { kind: 'home' };
+  });
   /* Navigation history stack: back always returns to the PREVIOUS
    * screen (checkout -> cart -> menu -> home, tracking -> orders,
    * profile section -> previous section), never straight home.
@@ -63,7 +71,7 @@ export default function App() {
     window.history.back();
   }, [replace]);
   useEffect(() => {
-    window.history.replaceState({ suvaiDepth: 0 }, '', '#home');
+    window.history.replaceState({ suvaiDepth: 0 }, '', `#${viewRef.current.kind}`);
     const onPop = (e: PopStateEvent) => {
       if (suppressPopRef.current) { suppressPopRef.current = false; return; }
       // Browser Forward: depth greater than our stack — stay put
@@ -462,7 +470,8 @@ export default function App() {
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><ProfileScreen key={view.section} user={user} initialSection={view.section}
       onNavigate={navigate} onLogout={handleLogout}
       onOpenRestaurant={(id) => go({ kind: 'menu', restaurantId: id })}
-      onUnreadChange={refreshUnread} onSectionChange={(section) => go({ kind: 'profile', section })} /></div></>;
+      onUnreadChange={refreshUnread} onSectionChange={(section) => go({ kind: 'profile', section })}
+      onOpenDashboard={(kind) => go({ kind })} /></div></>;
   }
   if (view.kind === 'group') {
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><GroupOrderScreen
@@ -482,6 +491,19 @@ export default function App() {
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><MenuScreen restaurantId={view.restaurantId} onBack={goBack}
       quantities={quantities} onQty={handleQty} onViewCart={openCart} loggedIn={!!user} busyDishId={qtyBusyDishId}
       cartCount={cartCount} cartTotal={bill.itemSubtotal} /></div><BottomNav active="none" onNavigate={navigate} /></>;
+  }
+  if (view.kind === 'admin' || view.kind === 'restaurant' || view.kind === 'delivery') {
+    const dashProps = {
+      user, onBack: goBack,
+      onSwitch: (kind: DashboardKind) => go({ kind }),
+      onLogin: () => go({ kind: 'auth' as const }),
+    };
+    return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen">
+      {view.kind === 'admin' && <AdminDashboard {...dashProps}
+        onOpenRestaurant={(id) => go({ kind: 'menu', restaurantId: id })} />}
+      {view.kind === 'restaurant' && <RestaurantDashboard {...dashProps} />}
+      {view.kind === 'delivery' && <DeliveryDashboard {...dashProps} />}
+    </div><BottomNav active="none" onNavigate={navigate} /></>;
   }
   return (
     <>{overlays}
