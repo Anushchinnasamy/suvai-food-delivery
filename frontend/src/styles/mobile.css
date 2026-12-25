@@ -512,3 +512,155 @@
   nav.fixed.bottom-0 button { min-height: 48px; padding-top: .3125rem !important; padding-bottom: .3125rem !important; }
   .top-\[65px\] { top: 6.75rem !important; }
 }
+
+/* ===== Live-inspection round 2: overlap / sticky / sheet fixes ===== */
+@media (max-width: 767px) {
+  html { scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px)); scroll-padding-top: 7.5rem; }
+
+  /* 1+9. AI FAB 44px above bottom nav; bottom nav always on top of content */
+  .fixed.bottom-\[7\.5rem\] {
+    width: 2.75rem !important; height: 2.75rem !important; min-height: 2.75rem !important;
+    right: .75rem !important;
+    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 45 !important;
+  }
+  .fixed.bottom-\[7\.5rem\] > span:last-child,
+  .fixed.bottom-\[7\.5rem\]:hover > span:last-child,
+  .fixed.bottom-\[7\.5rem\]:focus-visible > span:last-child {
+    display: none !important; max-width: 0 !important; margin: 0 !important; opacity: 0 !important;
+  }
+  nav.fixed.bottom-0 {
+    z-index: 50 !important;
+    background: rgb(var(--suvai-cream)) !important;
+    box-shadow: 0 -8px 24px rgba(0,0,0,.18);
+  }
+  main, #root > div { scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px)); }
+
+  /* 2. Sticky header solid (no text bleed) + compact menu sticky stack */
+  header.sticky.top-0 {
+    background: rgb(var(--suvai-cream)) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+    z-index: 60 !important;
+  }
+  main .sticky.top-\[65px\] {
+    top: 6.5rem !important; z-index: 40 !important;
+    background: rgb(var(--suvai-cream)) !important;
+    padding: .4375rem !important; border-radius: 0 0 1.125rem 1.125rem !important;
+  }
+  main .sticky.top-\[65px\] label { padding: .4375rem .75rem !important; }
+  main .sticky.top-\[65px\] label input { min-height: 1.75rem !important; }
+  main .sticky.top-\[65px\] > div > button { padding: .4375rem .625rem !important; min-height: 2.25rem !important; }
+  main .sticky.top-\[65px\] .mt-1\.5 { margin-top: .25rem !important; }
+  main .sticky.top-\[65px\] .mt-2 { margin-top: .375rem !important; }
+  main .sticky.top-\[65px\] [role='group'][aria-label='Nutrition filters'] { padding-block: .125rem !important; }
+  main .sticky.top-\[65px\] [role='group'][aria-label='Nutrition filters'] button {
+    padding: .3125rem .625rem !important; min-height: 1.875rem !important; font-size: .75rem !important;
+  }
+  main .sticky.top-\[65px\] [role='region'][aria-label='Menu categories'] button {
+    padding: .4375rem .75rem !important; min-height: 2.125rem !important; font-size: .8125rem !important;
+  }
+  main section[data-section] { scroll-margin-top: 15.5rem !important; padding-top: 1.25rem !important; }
+
+  /* 3. Menu dish cards: compact, image never over button, pill inside */
+  main article.relative.flex {
+    align-items: flex-start !important; gap: .75rem !important;
+    padding: .75rem !important; border-radius: 1.25rem !important;
+  }
+  main article.relative.flex > span.absolute.left-0 {
+    left: .75rem !important; top: .5rem !important; border-radius: 999px !important;
+    padding: .1875rem .5rem !important; z-index: 3 !important;
+  }
+  main article.relative.flex > .min-w-0.flex-1 { padding-top: 1.375rem !important; min-width: 0 !important; }
+  main article.relative.flex h3 { font-size: .9375rem !important; }
+  main article.relative.flex p.line-clamp-2 {
+    font-size: .8125rem !important; line-height: 1.45 !important; width: 100%;
+  }
+  main article.relative.flex .flex.flex-wrap.items-center { gap: .25rem .375rem !important; }
+  main article.relative.flex .mt-1\.5.empty\:hidden span.flex.flex-wrap {
+    gap: .3125rem !important; align-items: center;
+  }
+  main article.relative.flex .mt-1\.5.empty\:hidden span.flex.flex-wrap > span {
+    font-size: .625rem !important; padding: .1875rem .4375rem !important; white-space: nowrap;
+  }
+  main article.relative.flex > .flex.w-32 {
+    width: 6.5rem !important; flex: none !important; align-items: stretch !important;
+  }
+  main article.relative.flex > .flex.w-32 > .h-28 {
+    height: 5.5rem !important; overflow: hidden !important; position: relative; z-index: 0;
+    border-radius: .875rem !important;
+  }
+  main article.relative.flex > .flex.w-32 > .h-28 img {
+    width: 100% !important; height: 100% !important; object-fit: cover !important; display: block;
+  }
+  main article.relative.flex > .flex.w-32 > .-mt-4 {
+    margin-top: .5rem !important; position: relative; z-index: 2; width: 100%;
+  }
+  main article.relative.flex > .flex.w-32 > .-mt-4 > button,
+  main article.relative.flex > .flex.w-32 > .-mt-4 > div {
+    width: 100% !important; justify-content: center !important;
+    padding: .5rem .25rem !important; font-size: .6875rem !important;
+    white-space: nowrap !important; letter-spacing: .01em;
+  }
+  main .stagger.space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: .75rem !important; }
+
+  /* 4. Cart heading clear of header/wave; stepper centred */
+  .kolam-bg > .mx-auto.max-w-7xl { padding-top: 1rem !important; position: relative; z-index: 1; }
+  .kolam-bg h1 { line-height: 1.12 !important; padding-top: .25rem; }
+  ol[aria-label='Checkout steps'] { margin-inline: auto; }
+  ol[aria-label='Checkout steps'] .w-\[64px\] {
+    width: 3.375rem !important; align-items: center !important; text-align: center !important;
+  }
+  ol[aria-label='Checkout steps'] .w-\[64px\] > span { text-align: center; width: 100%; }
+  ol[aria-label='Checkout steps'] li > span.mt-5 { width: 1rem !important; }
+
+  /* 5. Group order: back, heading, join inputs clear of FAB/nav */
+  main.max-w-5xl { padding-top: 1rem !important; padding-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px)) !important; }
+  main.max-w-5xl > button:first-child {
+    padding: .5rem .75rem .5rem .375rem !important; margin-left: -.375rem;
+    min-height: 2.5rem !important; position: relative; z-index: 2;
+  }
+  main.max-w-5xl h1 { scroll-margin-top: 8rem; line-height: 1.15 !important; }
+  main.max-w-5xl input.tracking-\[0\.2em\] { letter-spacing: .08em !important; }
+  main.max-w-5xl input::placeholder { letter-spacing: normal !important; }
+  main.max-w-5xl section { scroll-margin-bottom: calc(9rem + env(safe-area-inset-bottom, 0px)); }
+
+  /* 6. AI chat sheet taller, dim backdrop, chips + input fit */
+  section[aria-label='AI Taste Assistant'] {
+    left: .5rem !important; right: .5rem !important;
+    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)) !important;
+    height: 85dvh !important; max-height: 85dvh !important;
+    z-index: 70 !important;
+    box-shadow: 0 0 0 100vmax rgba(8,18,12,.48), 0 24px 60px rgba(0,0,0,.4) !important;
+  }
+  section[aria-label='AI Taste Assistant'] header { padding: .75rem .875rem !important; flex: none; }
+  section[aria-label='AI Taste Assistant'] .no-scrollbar.-mx-1 {
+    padding: .25rem .25rem .625rem !important; scroll-padding-inline: .25rem;
+  }
+  section[aria-label='AI Taste Assistant'] .no-scrollbar.-mx-1 > button {
+    min-height: 2.25rem !important; padding: .4375rem .75rem !important; white-space: nowrap;
+  }
+  section[aria-label='AI Taste Assistant'] form { gap: .4375rem !important; }
+  section[aria-label='AI Taste Assistant'] form input {
+    min-width: 0 !important; flex: 1 1 auto !important; padding-inline: .75rem !important;
+  }
+  section[aria-label='AI Taste Assistant'] form input::placeholder { font-size: .8125rem !important; }
+  section[aria-label='AI Taste Assistant'] form > button {
+    width: 2.375rem !important; height: 2.375rem !important; min-height: 2.375rem !important; flex: none !important;
+  }
+  section[aria-label='AI Taste Assistant'] select { min-height: 2rem !important; font-size: .875rem !important; }
+
+  /* 7. Auth: underline clear of sheet, tabs centred, less empty space */
+  section.h-\[36dvh\] > .relative.z-10 { padding-bottom: 1.75rem !important; }
+  section.h-\[36dvh\] .mt-auto { margin-bottom: .5rem !important; }
+  section.h-\[36dvh\] h2 span.relative svg { bottom: -.3125rem !important; }
+  section.rounded-t-\[2rem\] { margin-top: -.75rem !important; }
+  .max-w-\[480px\] .justify-center.gap-5 { gap: 1rem !important; justify-content: center !important; }
+  .max-w-\[480px\] { padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px)) !important; }
+
+  /* 8. Offer shine: narrow + faint so text stays readable (dots kept) */
+  .offer-shine::after {
+    width: 18% !important;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.10), transparent) !important;
+  }
+}
