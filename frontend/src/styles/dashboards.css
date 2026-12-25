@@ -1,0 +1,49 @@
+/* Admin / Restaurant / Delivery dashboards — additive styles only.
+   Scoped under .suvai-dash so no existing screen is affected.
+   Uses the same heritage variables as index.css (light + dark). */
+
+.suvai-dash-hero {
+  background: linear-gradient(135deg, #124a2a 0%, #0e3a21 55%, #0b3520 100%);
+  position: relative;
+}
+.suvai-dash-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 88% 12%, rgba(217, 164, 65, 0.28), transparent 42%),
+    radial-gradient(circle at 6% 96%, rgba(181, 68, 26, 0.22), transparent 40%);
+}
+.suvai-dash-hero > * { position: relative; z-index: 1; }
+
+.suvai-dash-skeleton {
+  background: linear-gradient(100deg,
+    rgb(var(--suvai-surface)) 40%,
+    rgb(var(--suvai-cream)) 50%,
+    rgb(var(--suvai-surface)) 60%);
+  background-size: 200% 100%;
+  animation: suvai-dash-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes suvai-dash-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -80% 0; }
+}
+
+.suvai-dash input[type='search'],
+.suvai-dash input[type='text'],
+.suvai-dash select {
+  font-size: 16px; /* prevents iOS focus zoom */
+}
+@media (min-width: 768px) {
+  .suvai-dash input[type='search'],
+  .suvai-dash input[type='text'],
+  .suvai-dash select { font-size: 14px; }
+}
+
+@media (max-width: 767px) {
+  /* Keep dashboard content clear of the fixed mobile bottom tab bar
+     and the AI assistant button. */
+  .suvai-dash { padding-bottom: env(safe-area-inset-bottom); }
+  .suvai-dash h1 { overflow-wrap: break-word; }
+}
