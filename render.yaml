@@ -1,6 +1,7 @@
 envVarGroups:
   - name: suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: JWT_SECRET
         generateValue: true
 databases:
@@ -16,9 +17,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: api-gateway
       - key: DB_HOST
@@ -84,9 +84,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: auth-service
       - key: DB_HOST
@@ -152,9 +151,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: catalog-service
       - key: DB_HOST
@@ -220,9 +218,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: cart-service
       - key: DB_HOST
@@ -288,9 +285,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: order-service
       - key: DB_HOST
@@ -356,9 +352,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: payment-service
       - key: DB_HOST
@@ -424,9 +419,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: tracking-service
       - key: DB_HOST
@@ -492,9 +486,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: notification-service
       - key: DB_HOST
@@ -560,9 +553,8 @@ services:
     dockerfilePath: ./Dockerfile.backend
     dockerContext: .
     healthCheckPath: /actuator/health
-    envVarGroups:
-      - suvai-shared
     envVars:
+      - fromGroup: suvai-shared
       - key: MODULE
         value: profile-service
       - key: DB_HOST
