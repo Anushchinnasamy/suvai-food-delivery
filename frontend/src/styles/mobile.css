@@ -19,9 +19,15 @@
   img, video, svg { max-width: 100%; }
   img { height: auto; }
   img.absolute, img.h-full { height: 100%; }
+  /* Normal word wrapping: headings/buttons must never break per-word.
+     Only codes/emails/long tokens may break anywhere. */
   p, h1, h2, h3, h4, span, a, button, li, td, th {
-    overflow-wrap: break-word;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
   }
+  code, .font-mono, .break-all { overflow-wrap: anywhere; }
+  h1, h2, h3, h4, button { text-wrap: balance; }
   /* Long codes / emails / addresses must wrap, never widen page */
   .tracking-widest, .tracking-\[0\.18em\] { letter-spacing: .12em !important; }
 
@@ -183,6 +189,90 @@
     border-radius: 1.25rem !important;
   }
 
+
+  /* ---------- Header two-row layout (390/360px fit) ---------- */
+  header .max-w-7xl {
+    flex-wrap: wrap !important;
+    column-gap: .375rem !important;
+    row-gap: .5rem !important;
+    padding: .625rem .75rem !important;
+  }
+  header .max-w-7xl > button:first-child {
+    flex: 0 0 auto !important; gap: .5rem !important; white-space: nowrap !important;
+  }
+  header img { width: 2.125rem !important; height: 2.125rem !important; flex: none !important; }
+  header .font-logo {
+    font-size: 1.25rem !important; white-space: nowrap !important;
+    overflow-wrap: normal !important; word-break: normal !important;
+  }
+  /* Actions join row 1; location becomes full-width row 2 */
+  header .ml-auto { display: contents !important; }
+  header .ml-auto > button:first-of-type { margin-left: auto !important; }
+  header .ml-auto > button {
+    flex: 0 0 auto !important; white-space: nowrap !important;
+  }
+  header .ml-auto > button.h-10.w-10 {
+    width: 2.375rem !important; height: 2.375rem !important;
+    min-width: 2.375rem !important; padding: 0 !important;
+  }
+  header .btn-deep {
+    width: auto !important; height: 2.375rem !important; min-height: 2.375rem !important;
+    padding: 0 1rem !important; border-radius: 999px !important;
+    white-space: nowrap !important; line-height: 1 !important;
+  }
+  header .relative.ml-1 {
+    order: 10 !important; flex: 1 1 100% !important; margin-left: 0 !important; min-width: 0 !important;
+  }
+  header .relative.ml-1 > button {
+    width: 100% !important; justify-content: flex-start !important;
+    padding: .375rem .75rem .375rem .5rem !important; white-space: nowrap !important;
+  }
+  header .relative.ml-1 .max-w-28 {
+    max-width: none !important; flex: 1 1 auto !important; min-width: 0 !important;
+  }
+  header .relative.ml-1 [role='listbox'] { width: min(20rem, calc(100vw - 1.5rem)) !important; }
+
+  /* ---------- Meal / festival banner: no narrow text column ---------- */
+  section[aria-label='Meal suggestions for now'] > .flex.flex-wrap {
+    display: grid !important;
+    grid-template-columns: 2.75rem minmax(0, 1fr) !important;
+    align-items: start !important; column-gap: .75rem !important; row-gap: .75rem !important;
+    padding: 1rem !important;
+  }
+  section[aria-label='Meal suggestions for now'] .min-w-0.flex-1 {
+    min-width: 0 !important; width: 100% !important;
+  }
+  section[aria-label='Meal suggestions for now'] h3,
+  section[aria-label='Meal suggestions for now'] p {
+    overflow-wrap: normal !important; word-break: normal !important; hyphens: none !important;
+  }
+  section[aria-label='Meal suggestions for now'] button[role='switch'] {
+    grid-column: 1 / -1 !important; width: 100% !important;
+    justify-content: space-between !important; white-space: nowrap !important;
+  }
+  /* Group-order banner CTA must not squeeze its text */
+  button.card-lift.w-full .btn-deep { padding: .5rem .75rem !important; white-space: nowrap !important; }
+
+  /* ---------- Home search bar ---------- */
+  form.max-w-xl { gap: .375rem !important; padding: .375rem !important; }
+  form.max-w-xl > span:first-child { padding-left: .5rem !important; flex: none !important; }
+  form.max-w-xl input {
+    min-width: 0 !important; flex: 1 1 auto !important; padding: .5rem 0 !important;
+  }
+  form.max-w-xl input::placeholder { font-size: .8125rem !important; }
+  form.max-w-xl button[type='submit'] {
+    padding: .5rem .875rem !important; white-space: nowrap !important; flex: none !important;
+  }
+  form.max-w-xl .inline-flex { gap: .25rem !important; }
+  form.max-w-xl .inline-flex button:first-child {
+    padding: .25rem .4375rem !important; font-size: .625rem !important; white-space: nowrap !important;
+  }
+  form.max-w-xl .h-9.w-9 { width: 2.25rem !important; height: 2.25rem !important; flex: none !important; }
+
+  /* Taller two-row header: sticky elements sit below it */
+  .top-\[65px\] { top: 7.25rem !important; }
+  .scroll-mt-28, .scroll-mt-32 { scroll-margin-top: 8rem !important; }
+
   /* Kitchen / tracking animation scales down */
   .kitchen-scene { transform: scale(.85); transform-origin: left center; }
 
@@ -203,5 +293,6 @@
   .gap-3 { gap: .625rem !important; }
   /* Payment-method / stat grids stay 2-col but tighter */
   .grid-cols-2 { gap: .5rem !important; }
-  header .font-logo { font-size: 1.25rem !important; }
+  header .font-logo { font-size: 1.125rem !important; }
+  header .btn-deep { padding: 0 .75rem !important; }
 }
