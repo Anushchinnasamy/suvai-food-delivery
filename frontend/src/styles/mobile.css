@@ -273,6 +273,96 @@
   .top-\[65px\] { top: 7.25rem !important; }
   .scroll-mt-28, .scroll-mt-32 { scroll-margin-top: 8rem !important; }
 
+  /* ---------- Carousels: swipe, no overlay arrows ---------- */
+  /* Arrows sat on top of dish names on phones; swipe + peek instead. */
+  .scroll-row-arrow { display: none !important; }
+  [role='region'].overflow-x-auto,
+  .overflow-x-auto {
+    scroll-padding-inline: 1rem;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* Edge fade mask faded card text at screen edges */
+  [role='region'].overflow-x-auto {
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+  }
+
+  /* Dish picks */
+  #meal-picks [role='region'] {
+    gap: .75rem !important;
+    padding: .5rem 1rem .875rem !important;
+    scroll-snap-type: x mandatory;
+  }
+  #meal-picks article,
+  #meal-picks [aria-label='Loading dishes'] > div {
+    width: min(82vw, 320px) !important;
+    flex: 0 0 min(82vw, 320px) !important;
+    scroll-snap-align: start;
+    scroll-margin-left: 1rem;
+  }
+  #meal-picks [aria-label='Loading dishes'] {
+    gap: .75rem !important; padding-inline: 1rem !important;
+    scroll-snap-type: x mandatory;
+  }
+  #meal-picks article .h-40,
+  #meal-picks [aria-label='Loading dishes'] .h-40 { height: 150px !important; }
+  #meal-picks article > .p-4 { padding: .875rem !important; }
+  /* Name + restaurant: one line, ellipsis, no tall tap-target gap */
+  #meal-picks article > .p-4 > button {
+    min-height: 0 !important; font-size: .9375rem !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #meal-picks article > .p-4 > div.truncate {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-size: .8125rem !important;
+  }
+  /* Badges wrap neatly inside card, slightly smaller */
+  #meal-picks article .flex.flex-wrap { gap: .375rem !important; }
+  #meal-picks article .flex.flex-wrap > span {
+    font-size: .65625rem !important; padding: .1875rem .5rem !important;
+    white-space: nowrap;
+  }
+  /* Price / Order row always fits */
+  #meal-picks article .justify-between { gap: .75rem; }
+  #meal-picks article .justify-between .btn-deep {
+    padding: .5rem 1.25rem !important; white-space: nowrap; flex: none;
+  }
+
+  /* Categories carousel: smaller circles, clean peek */
+  [role='region'][aria-label='categories'] {
+    gap: .75rem !important; padding-inline: 1rem !important;
+    scroll-snap-type: x proximity;
+  }
+  [role='region'][aria-label='categories'] > button {
+    width: 4.75rem !important; scroll-snap-align: start;
+  }
+  [role='region'][aria-label='categories'] .h-24.w-24 {
+    width: 4.5rem !important; height: 4.5rem !important;
+  }
+  [role='region'][aria-label='categories'] .text-sm { font-size: .8125rem !important; white-space: nowrap; }
+
+  /* Menu category pills + filter/tab rows */
+  [role='region'][aria-label='Menu categories'] {
+    gap: .5rem !important; padding-inline: .25rem !important;
+  }
+  [role='tablist'][aria-label='Meal'],
+  [role='group'][aria-label='Nutrition filters'] {
+    padding-inline: 1rem !important; scroll-padding-inline: 1rem;
+  }
+
+  /* Offer banner carousel: text clear of the food image */
+  .offer-shine button { padding: 1.25rem !important; }
+  .offer-shine button > span { max-width: 78%; }
+  .offer-shine button > span:last-of-type { max-width: none; }
+
+  /* Restaurant cards (grid): image + name fit */
+  #restaurants article .h-44 { height: 170px !important; }
+  #restaurants article .p-4 { padding: .875rem !important; }
+  #restaurants article .p-4 button:first-child {
+    min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
   /* Kitchen / tracking animation scales down */
   .kitchen-scene { transform: scale(.85); transform-origin: left center; }
 
