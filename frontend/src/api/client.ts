@@ -32,6 +32,19 @@ export class ApiClientError extends Error {
   }
 }
 
+/**
+ * Backend base URL. Empty in local dev (Vite proxies /api to the gateway
+ * on :8080). On Vercel set VITE_API_URL to the hosted gateway origin,
+ * e.g. https://suvai-gateway.up.railway.app (no trailing slash).
+ */
+export const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined)
+  ?.replace(/\/$/, ''))
+  || (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')
+    ? 'https://suvai-api-gateway.onrender.com' : '');
+export function apiUrl(path: string): string {
+  return path.startsWith('http') ? path : `${API_BASE}${path}`;
+}
+
 const ACCESS_KEY = 'suvai.accessToken';
 const REFRESH_KEY = 'suvai.refreshToken';
 const USER_KEY = 'suvai.user';
@@ -85,10 +98,10 @@ async function rawFetch<T>(path: string, init: RequestInit): Promise<T> {
 
   let response: Response;
   try {
-    response = await fetch(path, { ...init, headers });
+    response = await fetch(apiUrl(path), { ...init, headers });
   } catch {
     throw new ApiClientError(0, 'NETWORK',
-      'Cannot reach the server. Is the API gateway running on port 8080?');
+      'Cannot reach the server. Is the API gateway running (locally on port 8080, or VITE_API_URL on Vercel)?');
   }
   const body = (await response.json().catch(() => null)) as ApiResponse<T> | null;
   if (!response.ok || !body?.success) {
