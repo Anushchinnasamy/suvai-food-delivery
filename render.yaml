@@ -1,7 +1,6 @@
 envVarGroups:
   - name: suvai-shared
     envVars:
-      - fromGroup: suvai-shared
       - key: JWT_SECRET
         generateValue: true
 databases:
