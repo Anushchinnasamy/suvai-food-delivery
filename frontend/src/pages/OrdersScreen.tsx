@@ -40,7 +40,7 @@ const STEP_LABELS = ['Order confirmed', 'Preparing', 'On the way', 'Delivered'];
 function stepIndex(status: string): number {
   if (status === 'DELIVERED') return 3;
   if (['PICKED_UP', 'ON_THE_WAY', 'NEARBY'].includes(status)) return 2;
-  if (['PREPARING', 'PARTNER_ASSIGNED'].includes(status)) return 1;
+  if (['PREPARING', 'WAITING_PARTNER_ASSIGNMENT', 'PARTNER_ASSIGNED'].includes(status)) return 1;
   return 0;
 }
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' });
