@@ -204,3 +204,29 @@ export interface AdminOrderDetail {
   codCollectAmount: number;
   updatedAt: string;
 }
+
+/* ---- Partner dashboards (restaurant / delivery) ---- */
+/** GET/PUT /api/v1/catalog/partner/restaurant — the linked restaurant. */
+export interface PartnerRestaurant {
+  id: number; name: string; areaId: number; area: string; cuisines: string;
+  rating: number; ratingCount: number; deliveryTimeMin: number; deliveryTimeMax: number;
+  costForTwo: number; offerText: string | null; offerPercent: number;
+  pureVeg: boolean; openNow: boolean; active: boolean; distanceKm: number;
+  imageUrl: string; dishCount: number;
+}
+/** /api/v1/catalog/partner/dishes — dishes of the linked restaurant. */
+export interface PartnerDish {
+  id: number; restaurantId: number; restaurantName: string; area: string;
+  category: string; name: string; description: string | null; price: number;
+  veg: boolean; bestseller: boolean; rating: number | null; imageUrl: string | null;
+  /** Comma-separated (admin contract) or list, depending on serializer. */
+  mealTags: string | string[] | null; spiceLevel: string | null; available: boolean;
+}
+/** GET/PUT /api/v1/orders/partner/delivery/profile — the linked rider. */
+export interface DeliveryProfile {
+  id: number; name: string; phone: string; area: string; vehicle: string | null;
+  online: boolean; active: boolean; linkedUserId: number | null;
+  rating: number; trips: number; activeOrders?: number; activeOrderCount?: number;
+}
+/** Partner order detail endpoints return the complete detail shape. */
+export type PartnerOrderDetail = AdminOrderDetail;
