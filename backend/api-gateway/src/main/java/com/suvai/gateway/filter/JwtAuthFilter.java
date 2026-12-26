@@ -16,12 +16,14 @@ import java.util.List;
 
 /**
  * Rejects unauthenticated requests except public paths:
- * auth register/login/OTP/refresh, catalog browsing GETs, the catalog AI
- * chat POST (exact path only; it only reads the public catalog), health
- * checks and
+ * auth register/login/partner-login/OTP/refresh, catalog browsing GETs,
+ * the catalog AI chat POST (exact path only; it only reads the public
+ * catalog), health checks and
  * the payment provider config GET (safe fields only: provider, enabled,
  * test-mode and the public Razorpay key id — never the secret).
- * Valid tokens are forwarded as X-User-Id / X-User-Role headers.
+ * Valid tokens are forwarded as X-User-Id / X-User-Role headers, plus
+ * X-Token-Version when the token carries a "tv" claim. Client-supplied
+ * identity headers are always overwritten/stripped, never trusted.
  */
 @Component
 public class JwtAuthFilter implements GlobalFilter, Ordered {
@@ -29,6 +31,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     private static final List<String> PUBLIC_POST_PATHS = List.of(
             "/api/v1/auth/register",
             "/api/v1/auth/login",
+            "/api/v1/auth/partner/login",
             "/api/v1/auth/refresh",
             "/api/v1/auth/otp/request",
             "/api/v1/auth/otp/verify",
@@ -61,7 +64,16 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         var request = exchange.getRequest();
         if (isPublic(request.getMethod(), request.getPath().value())) {
-            return chain.filter(exchange);
+            // Public routes get no identity: strip any client-supplied
+            // identity headers so they can never be spoofed downstream.
+            ServerWebExchange stripped = exchange.mutate()
+                    .request(r -> r.headers(headers -> {
+                        headers.remove(CorrelationIds.USER_ID_HEADER);
+                        headers.remove(CorrelationIds.USER_ROLE_HEADER);
+                        headers.remove(CorrelationIds.TOKEN_VERSION_HEADER);
+                    }))
+                    .build();
+            return chain.filter(stripped);
         }
         String authorization = request.getHeaders().getFirst("Authorization");
         if (authorization == null || !authorization.startsWith("Bearer ")) {
@@ -74,8 +86,16 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
                     "UNAUTHORIZED", "Token is invalid or expired");
         }
         ServerWebExchange mutated = exchange.mutate()
-                .request(r -> r.header(CorrelationIds.USER_ID_HEADER, claims.get().subject())
-                        .header(CorrelationIds.USER_ROLE_HEADER, claims.get().role().name()))
+                .request(r -> r.headers(headers -> {
+                    headers.set(CorrelationIds.USER_ID_HEADER, claims.get().subject());
+                    headers.set(CorrelationIds.USER_ROLE_HEADER, claims.get().role().name());
+                    if (claims.get().tokenVersion() != null) {
+                        headers.set(CorrelationIds.TOKEN_VERSION_HEADER,
+                                String.valueOf(claims.get().tokenVersion()));
+                    } else {
+                        headers.remove(CorrelationIds.TOKEN_VERSION_HEADER);
+                    }
+                }))
                 .build();
         return chain.filter(mutated);
     }
