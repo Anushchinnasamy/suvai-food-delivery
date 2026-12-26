@@ -14,6 +14,10 @@ spring:
   flyway:
     enabled: true
 suvai:
+  auth:
+    # Partner catalog APIs resolve the caller's linked restaurant via
+    # auth-service's internal user view; failure there fails closed (503).
+    base-url: ${AUTH_SERVICE_URL:http://localhost:8081}
   catalog:
     cache-ttl-seconds: ${CATALOG_CACHE_TTL_SECONDS:60}
     seed-enabled: ${CATALOG_SEED_ENABLED:true}
