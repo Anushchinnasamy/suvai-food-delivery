@@ -107,7 +107,9 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
         // keeps lookalikes such as /api/v1/catalog/administrator public.
         if (method == HttpMethod.GET
                 && (path.equals("/api/v1/catalog/admin")
-                    || path.startsWith("/api/v1/catalog/admin/"))) {
+                    || path.startsWith("/api/v1/catalog/admin/")
+                    || path.equals("/api/v1/catalog/partner")
+                    || path.startsWith("/api/v1/catalog/partner/"))) {
             return false;
         }
         if (method == HttpMethod.POST && PUBLIC_POST_PATHS.contains(path)) {
