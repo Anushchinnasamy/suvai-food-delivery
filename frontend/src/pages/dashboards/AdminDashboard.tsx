@@ -1424,7 +1424,8 @@ function OrderDetailModal({ detail, loading, error, partners, busyKey, onClose,
   useEffect(() => {
     setPartnerChoice(o?.deliveryPartner ? String(o.deliveryPartner.id) : '');
     const i = o ? ORDER_FLOW.indexOf(o.status) : -1;
-    setStatusChoice(i >= 0 && i < ORDER_FLOW.length - 1 ? ORDER_FLOW[i + 1] : '');
+    setStatusChoice(o && o.status !== 'NEARBY' && i >= 0 && i < ORDER_FLOW.length - 1
+      ? ORDER_FLOW[i + 1] : '');
   }, [o?.orderCode, o?.status, o?.deliveryPartner?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -1438,7 +1439,9 @@ function OrderDetailModal({ detail, loading, error, partners, busyKey, onClose,
   }, [onClose]);
   const assignable = partners.filter((p) => p.active && p.online);
   const active = o ? ACTIVE_STATUSES.includes(o.status) : false;
-  const next = o && ORDER_FLOW.indexOf(o.status) >= 0
+  // DELIVERED is never an admin action: only the assigned delivery
+  // partner marks it, confirming the customer's OTP.
+  const next = o && o.status !== 'NEARBY' && ORDER_FLOW.indexOf(o.status) >= 0
     && ORDER_FLOW.indexOf(o.status) < ORDER_FLOW.length - 1
     && !(o.status === 'WAITING_PARTNER_ASSIGNMENT' && !o.deliveryPartner)
     ? ORDER_FLOW[ORDER_FLOW.indexOf(o.status) + 1] : '';
@@ -1655,6 +1658,12 @@ function OrderDetailModal({ detail, loading, error, partners, busyKey, onClose,
               )}
             </DetailSection>
 
+            {o.status === 'NEARBY' && (
+              <p className="rounded-card border border-[#D8CBEA] bg-[#F3EEFB] px-4 py-3 text-sm font-semibold text-[#7A4E9E]">
+                Partner is nearby. Only the assigned delivery partner can mark
+                this order delivered, by confirming the customer&apos;s OTP.
+              </p>
+            )}
             {(next || cancellable) && (
               <DetailSection title="Order actions">
                 <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
@@ -1720,6 +1729,7 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
   }, [reload, detailCode, loadDetail]);
   const assignable = partners.filter((p) => p.active && p.online);
   const nextStatus = (o: OrderView) => {
+    if (o.status === 'NEARBY') return ''; // partner confirms delivery via OTP
     if (o.status === 'WAITING_PARTNER_ASSIGNMENT' && !o.deliveryPartner) return '';
     const i = ORDER_FLOW.indexOf(o.status);
     return i >= 0 && i < ORDER_FLOW.length - 1 ? ORDER_FLOW[i + 1] : '';
@@ -1820,6 +1830,11 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
                             }}>
                             Unassign
                           </ActionButton>
+                        )}
+                        {o.status === 'NEARBY' && (
+                          <p className="text-sm font-semibold text-[#7A4E9E]">
+                            Partner nearby — only the assigned partner can mark delivered (customer OTP).
+                          </p>
                         )}
                         {(next || ['PLACED', 'ACCEPTED', 'PAYMENT_PENDING'].includes(o.status)) && (
                           <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
