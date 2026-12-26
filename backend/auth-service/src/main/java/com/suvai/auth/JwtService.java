@@ -11,7 +11,8 @@ import java.util.Base64;
 
 /**
  * Issues HS256 access tokens with the shared secret the API gateway
- * validates. Claims: sub (user id), role, name, iat, exp (15 minutes).
+ * validates. Claims: sub (user id), role, name, tv (token version,
+ * bumped on password change/reset and disable), iat, exp (15 minutes).
  */
 @Service
 public class JwtService {
@@ -36,6 +37,7 @@ public class JwtService {
                 + "\"sub\":\"" + user.getId() + "\","
                 + "\"role\":\"" + user.getRole().name() + "\","
                 + "\"name\":\"" + escapeJson(user.getName()) + "\","
+                + "\"tv\":" + user.getTokenVersion() + ","
                 + "\"iat\":" + now.getEpochSecond() + ","
                 + "\"exp\":" + exp.getEpochSecond()
                 + "}";
