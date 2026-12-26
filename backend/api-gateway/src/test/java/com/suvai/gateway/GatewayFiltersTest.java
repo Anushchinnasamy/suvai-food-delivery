@@ -27,9 +27,17 @@ class GatewayFiltersTest {
     private static final String SECRET = "test-secret-at-least-32-characters-long";
 
     private String token(String subject, String role, long expEpochSecond) throws Exception {
+        return token(subject, role, expEpochSecond, null);
+    }
+
+    private String token(String subject, String role, long expEpochSecond,
+                         Integer tokenVersion) throws Exception {
         String header = b64("{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
-        String payload = b64("{\"sub\":\"%s\",\"role\":\"%s\",\"exp\":%d}"
-                .formatted(subject, role, expEpochSecond));
+        String payload = b64(tokenVersion == null
+                ? "{\"sub\":\"%s\",\"role\":\"%s\",\"exp\":%d}"
+                        .formatted(subject, role, expEpochSecond)
+                : "{\"sub\":\"%s\",\"role\":\"%s\",\"tv\":%d,\"exp\":%d}"
+                        .formatted(subject, role, tokenVersion, expEpochSecond));
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
         String signature = Base64.getUrlEncoder().withoutPadding()
@@ -113,6 +121,7 @@ class GatewayFiltersTest {
         var filter = new JwtAuthFilter(SECRET);
         for (var request : new MockServerHttpRequest[]{
                 MockServerHttpRequest.post("/api/v1/auth/login").build(),
+                MockServerHttpRequest.post("/api/v1/auth/partner/login").build(),
                 MockServerHttpRequest.post("/api/v1/auth/otp/verify").build(),
                 MockServerHttpRequest.post("/api/v1/payments/razorpay/webhook").build(),
                 MockServerHttpRequest.get("/api/v1/payments/config").build(),
@@ -127,6 +136,12 @@ class GatewayFiltersTest {
             assertTrue(called.get(), "expected public: " + request.getMethod() + " " + request.getPath());
         }
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.POST, "/api/v1/orders"));
+        // Partner login is the only new public auth route; password change
+        // and admin partner management stay authenticated.
+        assertTrue(JwtAuthFilter.isPublic(HttpMethod.POST, "/api/v1/auth/partner/login"));
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.POST, "/api/v1/auth/change-password"));
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/auth/admin/partners"));
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.POST, "/api/v1/auth/admin/partners"));
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.POST, "/api/v1/catalog/restaurants"));
         // AI chat is public on the exact POST path only; sibling catalog
         // POSTs and sub-paths stay authenticated.
@@ -143,6 +158,59 @@ class GatewayFiltersTest {
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/payments/1"));
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/payments/by-order/SUV-1"));
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.POST, "/api/v1/payments/1/refund"));
+    }
+
+    @Test
+    void tokenVersionClaimForwardedAndSpoofedHeaderReplaced() throws Exception {
+        var filter = new JwtAuthFilter(SECRET);
+        String token = token("user-7", "RESTAURANT",
+                Instant.now().plusSeconds(900).getEpochSecond(), 3);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest
+                .post("/api/v1/auth/change-password")
+                .header("Authorization", "Bearer " + token)
+                .header(CorrelationIds.TOKEN_VERSION_HEADER, "99")
+                .header(CorrelationIds.USER_ID_HEADER, "1")
+                .build());
+        var called = new AtomicBoolean(false);
+        var headers = new AtomicReference<HttpHeaders>();
+
+        filter.filter(exchange, recordingChain(called, headers)).block();
+
+        assertTrue(called.get());
+        assertEquals("3", headers.get().getFirst(CorrelationIds.TOKEN_VERSION_HEADER));
+        assertEquals("user-7", headers.get().getFirst(CorrelationIds.USER_ID_HEADER));
+
+        // A token without a tv claim forwards no X-Token-Version at all,
+        // even if the client sent one.
+        String legacyToken = token("user-7", "RESTAURANT",
+                Instant.now().plusSeconds(900).getEpochSecond());
+        var legacyExchange = MockServerWebExchange.from(MockServerHttpRequest
+                .post("/api/v1/auth/change-password")
+                .header("Authorization", "Bearer " + legacyToken)
+                .header(CorrelationIds.TOKEN_VERSION_HEADER, "99")
+                .build());
+        filter.filter(legacyExchange, recordingChain(called, headers)).block();
+        assertNull(headers.get().getFirst(CorrelationIds.TOKEN_VERSION_HEADER));
+    }
+
+    @Test
+    void spoofedIdentityHeadersStrippedOnPublicPaths() {
+        var filter = new JwtAuthFilter(SECRET);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest
+                .post("/api/v1/auth/partner/login")
+                .header(CorrelationIds.USER_ID_HEADER, "1")
+                .header(CorrelationIds.USER_ROLE_HEADER, "ADMIN")
+                .header(CorrelationIds.TOKEN_VERSION_HEADER, "0")
+                .build());
+        var called = new AtomicBoolean(false);
+        var headers = new AtomicReference<HttpHeaders>();
+
+        filter.filter(exchange, recordingChain(called, headers)).block();
+
+        assertTrue(called.get());
+        assertNull(headers.get().getFirst(CorrelationIds.USER_ID_HEADER));
+        assertNull(headers.get().getFirst(CorrelationIds.USER_ROLE_HEADER));
+        assertNull(headers.get().getFirst(CorrelationIds.TOKEN_VERSION_HEADER));
     }
 
     @Test
