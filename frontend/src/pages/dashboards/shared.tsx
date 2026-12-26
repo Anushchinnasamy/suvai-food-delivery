@@ -33,8 +33,15 @@ export const isToday = (iso: string) => {
 };
 export const timeLabel = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-export const errText = (e: unknown, fallback: string) =>
-  e instanceof ApiClientError ? e.message : fallback;
+export const errText = (e: unknown, fallback: string) => {
+  if (!(e instanceof ApiClientError)) return fallback;
+  // Never surface technical network wording (hosts, ports, env vars).
+  if (e.status === 0 || e.status === 502 || e.status === 503 || e.status === 504
+    || /VITE_|localhost|port 8080|API gateway/i.test(e.message)) {
+    return 'We could not reach Suvai just now — the kitchen may be waking up. Please try again in a moment.';
+  }
+  return e.message || fallback;
+};
 
 /** Orders visible to the signed-in account (GET /api/v1/orders).
  *  Status changes go through the existing advance/cancel endpoints,
@@ -253,13 +260,24 @@ export function Section({ title, action, id, children }: { title: string; action
   );
 }
 
-export function EmptyState({ title, body }: { title: string; body: string }) {
+export function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (
     <div className="rounded-card border border-dashed border-suvai-border px-4 py-8 text-center">
       <img src="/suvai-icon.webp" alt="" width={48} height={48} loading="lazy"
         className="mx-auto h-12 w-12 rounded-2xl object-cover ring-1 ring-suvai-gold/60" />
       <p className="mt-3 font-display font-extrabold">{title}</p>
       <p className="mx-auto mt-1 max-w-md text-sm text-suvai-muted">{body}</p>
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
+    </div>
+  );
+}
+
+/** Friendly cold-start banner shown while a slow read retries. */
+export function WakingBanner({ label = 'Waking up your kitchen…' }: { label?: string }) {
+  return (
+    <div role="status" className="suvai-waking flex items-center gap-3 rounded-card border border-suvai-gold/60 bg-[#FFF3E2] px-4 py-3 text-sm font-semibold text-[#8A5A00] shadow-card">
+      <span aria-hidden className="suvai-waking-steam"><i /><i /><i /></span>
+      <span>{label} This can take up to a minute after a quiet spell — hang tight, no need to refresh.</span>
     </div>
   );
 }
@@ -425,8 +443,13 @@ export function useNotice() {
 /** Portal modal: bottom-sheet on mobile, centred card on larger screens.
  *  Portalled to <body> so `fixed` anchors to the viewport, not the
  *  transformed screen container. */
-export function Modal({ title, subtitle, onClose, wide, children }: {
-  title: string; subtitle?: string; onClose: () => void; wide?: boolean; children: ReactNode;
+export function Modal({ title, subtitle, onClose, wide, bare, fullHeightMobile, children }: {
+  title: string; subtitle?: string; onClose: () => void; wide?: boolean;
+  /** Bare: no built-in header/padding — children own the full sheet design. */
+  bare?: boolean;
+  /** Full-height sheet on mobile (centred card on larger screens). */
+  fullHeightMobile?: boolean;
+  children: ReactNode;
 }) {
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -442,7 +465,8 @@ export function Modal({ title, subtitle, onClose, wide, children }: {
     <div className="suvai-modal-backdrop fixed inset-0 z-[200] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
       role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`suvai-modal-sheet max-h-[94dvh] w-full ${wide ? 'max-w-3xl' : 'max-w-2xl'} overflow-y-auto overscroll-contain rounded-t-3xl bg-suvai-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-suvai-ink shadow-card sm:rounded-card sm:pb-5`}>
+      <div className={`suvai-modal-sheet w-full ${wide ? 'max-w-3xl' : 'max-w-2xl'} overflow-y-auto overscroll-contain bg-suvai-surface text-suvai-ink shadow-card ${fullHeightMobile ? 'h-[100dvh] max-h-[100dvh] rounded-none sm:h-auto sm:max-h-[94dvh] sm:rounded-card' : 'max-h-[94dvh] rounded-t-3xl sm:rounded-card'} ${bare ? '' : 'p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5'}`}>
+        {bare ? children : (<>
         <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-suvai-border sm:hidden" aria-hidden />
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -455,6 +479,7 @@ export function Modal({ title, subtitle, onClose, wide, children }: {
           </button>
         </div>
         <div className="mt-4">{children}</div>
+        </>)}
       </div>
     </div>,
     document.body,
