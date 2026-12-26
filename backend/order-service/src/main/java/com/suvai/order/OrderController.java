@@ -18,6 +18,16 @@ public class OrderController {
         if(!"ADMIN".equals(r)&&!"PLATFORM_ADMIN".equals(r))
             throw ApiException.forbidden("Admin access required");
     }
+    /** Partner routes: gateway forwards X-User-Id + X-User-Role; the
+     *  account link (restaurantId / rider) is enforced in the service. */
+    private static Long requirePartner(String u,String role,String expected){
+        Long userId=user(u); // 401 when missing/invalid
+        if(role==null||role.isBlank()) throw ApiException.unauthorized("Login required");
+        if(!expected.equals(role.trim()))
+            throw ApiException.forbidden(expected.equals("RESTAURANT")
+                ?"Restaurant access required":"Delivery access required");
+        return userId;
+    }
     @GetMapping("/api/v1/orders/coupons")
     public ApiResponse<List<OrderService.CouponView>> coupons(
         @RequestParam(defaultValue="0") int subtotal,@RequestParam(defaultValue="29") int deliveryFee,
@@ -117,6 +127,98 @@ public class OrderController {
         @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
         requireAdmin(role);
         return ApiResponse.ok(service.unassignDeliveryPartner(code),cid(c)); }
+    // ---- restaurant partner (X-User-Role: RESTAURANT, linked restaurantId) ----
+    @GetMapping("/api/v1/orders/partner/restaurant/orders")
+    public ApiResponse<List<OrderService.OrderView>> restaurantOrders(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @RequestParam(required=false) String search,
+        @RequestParam(required=false) String status,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.restaurantOrders(
+            requirePartner(u,role,"RESTAURANT"),search,status),cid(c)); }
+    @GetMapping("/api/v1/orders/partner/restaurant/orders/{code}")
+    public ApiResponse<OrderService.AdminOrderDetail> restaurantOrderDetail(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @PathVariable String code,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.restaurantOrderDetail(
+            requirePartner(u,role,"RESTAURANT"),code),cid(c)); }
+    @PostMapping("/api/v1/orders/partner/restaurant/orders/{code}/status")
+    public ApiResponse<OrderService.OrderView> restaurantOrderStatus(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @PathVariable String code,
+        @RequestBody(required=false) OrderService.StatusRequest req,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.restaurantTransition(
+            requirePartner(u,role,"RESTAURANT"),code,req),cid(c)); }
+    // ---- delivery partner (X-User-Role: DELIVERY, linked rider) ----
+    @GetMapping("/api/v1/orders/partner/delivery/profile")
+    public ApiResponse<OrderService.DeliveryPartnerView> deliveryProfile(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.deliveryProfile(
+            requirePartner(u,role,"DELIVERY")),cid(c)); }
+    @PutMapping("/api/v1/orders/partner/delivery/profile")
+    public ApiResponse<OrderService.DeliveryPartnerView> updateDeliveryProfile(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @RequestBody(required=false) OrderService.DeliveryProfileRequest req,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.updateDeliveryProfile(
+            requirePartner(u,role,"DELIVERY"),req),cid(c)); }
+    @PostMapping("/api/v1/orders/partner/delivery/online")
+    public ApiResponse<OrderService.DeliveryPartnerView> deliveryOnline(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @RequestBody(required=false) OrderService.OnlineRequest req,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.setDeliveryOnline(
+            requirePartner(u,role,"DELIVERY"),req),cid(c)); }
+    @GetMapping("/api/v1/orders/partner/delivery/orders")
+    public ApiResponse<List<OrderService.OrderView>> deliveryOrders(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.deliveryOrders(
+            requirePartner(u,role,"DELIVERY")),cid(c)); }
+    @GetMapping("/api/v1/orders/partner/delivery/orders/{code}")
+    public ApiResponse<OrderService.AdminOrderDetail> deliveryOrderDetail(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @PathVariable String code,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.deliveryOrderDetail(
+            requirePartner(u,role,"DELIVERY"),code),cid(c)); }
+    @PostMapping("/api/v1/orders/partner/delivery/orders/{code}/accept")
+    public ApiResponse<OrderService.OrderView> deliveryAccept(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @PathVariable String code,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.deliveryAccept(
+            requirePartner(u,role,"DELIVERY"),code),cid(c)); }
+    @PostMapping("/api/v1/orders/partner/delivery/orders/{code}/status")
+    public ApiResponse<OrderService.OrderView> deliveryOrderStatus(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @PathVariable String code,
+        @RequestBody(required=false) OrderService.StatusRequest req,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.deliveryTransition(
+            requirePartner(u,role,"DELIVERY"),code,req),cid(c)); }
+    @PostMapping("/api/v1/orders/partner/delivery/orders/{code}/deliver")
+    public ApiResponse<OrderService.OrderView> deliveryDeliver(
+        @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @PathVariable String code,
+        @RequestBody(required=false) OrderService.DeliverRequest req,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.deliveryDeliver(
+            requirePartner(u,role,"DELIVERY"),code,req),cid(c)); }
     /** Service-to-service read for tracking-service sync. */
     @GetMapping("/api/v1/orders/internal/{code}")
     public ApiResponse<OrderService.OrderView> getInternal(@PathVariable String code,
