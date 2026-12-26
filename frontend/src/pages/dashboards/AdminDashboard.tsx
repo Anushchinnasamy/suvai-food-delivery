@@ -29,6 +29,7 @@ interface AdminUser {
   role: string; username: string | null; restaurantId: number | null;
   riderId: string | null; enabled: boolean; verified: boolean;
   mustChangePassword: boolean; createdAt: string; lastLoginAt: string | null;
+  deliveryProfileCreated?: boolean;
 }
 interface AdminRestaurant {
   id: number; name: string; areaId: number; area: string; cuisines: string;
@@ -823,8 +824,18 @@ function userFields(restaurants: AdminRestaurant[], partners: DeliveryPartner[],
         ...restaurants.map((r) => ({ value: String(r.id), label: `${r.name} · ${r.area}` }))] },
     { key: 'riderId', label: 'Linked delivery partner', type: 'select',
       showWhen: (v) => v.role === 'DELIVERY',
-      options: [{ value: '', label: 'Choose a delivery partner…' },
+      hint: 'Auto-create makes a new rider profile for this login and links it.',
+      options: [{ value: '', label: 'Auto-create new profile' },
         ...partners.map((p) => ({ value: String(p.id), label: `${p.name} · ${p.area}` }))] },
+    { key: 'deliveryPhone', label: 'Delivery phone (optional)', type: 'tel',
+      showWhen: (v) => v.role === 'DELIVERY' && !str(v, 'riderId'),
+      hint: 'Defaults to the mobile number above.' },
+    { key: 'deliveryArea', label: 'Delivery area (optional)',
+      showWhen: (v) => v.role === 'DELIVERY' && !str(v, 'riderId'),
+      hint: 'Defaults to Chennai.' },
+    { key: 'deliveryVehicle', label: 'Vehicle (optional)',
+      showWhen: (v) => v.role === 'DELIVERY' && !str(v, 'riderId'),
+      hint: 'Defaults to Bike.' },
     { key: 'enabled', label: 'Enabled', type: 'checkbox' },
   ];
 }
@@ -837,6 +848,9 @@ function userPayload(v: FormValues, creating: boolean) {
     username: role === 'CUSTOMER' ? null : optStr(v, 'username'),
     restaurantId: role === 'RESTAURANT' && str(v, 'restaurantId') ? Number(str(v, 'restaurantId')) : null,
     riderId: role === 'DELIVERY' ? optStr(v, 'riderId') : null,
+    deliveryPhone: role === 'DELIVERY' ? optStr(v, 'deliveryPhone') : null,
+    deliveryArea: role === 'DELIVERY' ? optStr(v, 'deliveryArea') : null,
+    deliveryVehicle: role === 'DELIVERY' ? optStr(v, 'deliveryVehicle') : null,
     enabled: v.enabled === true,
     ...(creating && role !== 'CUSTOMER'
       ? { temporaryPassword: str(v, 'temporaryPassword') } : {}),
@@ -855,18 +869,22 @@ function UsersTab({ users, restaurants, partners, search, role, loading, error, 
   const create = () => openModal({
     title: 'Create user', fields: userFields(restaurants, partners, true),
     initial: { name: '', role: 'CUSTOMER', email: '', mobile: '', username: '',
-      temporaryPassword: '', restaurantId: '', riderId: '', enabled: true },
+      temporaryPassword: '', restaurantId: '', riderId: '', deliveryPhone: '',
+      deliveryArea: '', deliveryVehicle: '', enabled: true },
     submitLabel: 'Create user',
     submit: async (v) => {
       await mutate('modal', () => api.post('/api/v1/auth/admin/users', userPayload(v, true)),
-        `User ${str(v, 'name')} created and saved to the backend.`, reload);
+        str(v, 'role') === 'DELIVERY' && !str(v, 'riderId')
+          ? `Delivery user ${str(v, 'name')} created — rider profile auto-created and linked.`
+          : `User ${str(v, 'name')} created and saved to the backend.`, reload);
     },
   });
   const edit = (u: AdminUser) => openModal({
     title: `Edit ${u.name}`, fields: userFields(restaurants, partners, false),
     initial: { name: u.name, role: u.role, email: u.email ?? '', mobile: u.mobile ?? '',
       username: u.username ?? '', restaurantId: u.restaurantId ? String(u.restaurantId) : '',
-      riderId: u.riderId ?? '', enabled: u.enabled },
+      riderId: u.riderId ?? '', deliveryPhone: '', deliveryArea: '',
+      deliveryVehicle: '', enabled: u.enabled },
     submitLabel: 'Save changes',
     submit: async (v) => {
       await mutate('modal', () => api.put(`/api/v1/auth/admin/users/${u.id}`, userPayload(v, false)),
@@ -2046,6 +2064,9 @@ function PartnerAccountsSection({ restaurants, partners }: {
   const [temporaryPassword, setTemporaryPassword] = useState('');
   const [restaurantId, setRestaurantId] = useState('');
   const [riderId, setRiderId] = useState('');
+  const [deliveryPhone, setDeliveryPhone] = useState('');
+  const [deliveryArea, setDeliveryArea] = useState('');
+  const [deliveryVehicle, setDeliveryVehicle] = useState('');
   const [email, setEmail] = useState('');
   const [mobile, setMobile] = useState('');
   const [resetForId, setResetForId] = useState<number | null>(null);
@@ -2067,20 +2088,28 @@ function PartnerAccountsSection({ restaurants, partners }: {
     if (!name.trim() || !username.trim()) { setNoticeKind('error'); setNotice('Enter the partner name and username.'); return; }
     if (temporaryPassword.length < 8) { setNoticeKind('error'); setNotice('Temporary password must be at least 8 characters.'); return; }
     if (role === 'RESTAURANT' && !restaurantId) { setNoticeKind('error'); setNotice('Choose the linked restaurant.'); return; }
-    if (role === 'DELIVERY' && !riderId) { setNoticeKind('error'); setNotice('Choose the linked delivery partner.'); return; }
     setBusyKey('create');
     try {
-      await api.post('/api/v1/auth/admin/partners', {
+      const created = await api.post<PartnerAccount>('/api/v1/auth/admin/partners', {
         name: name.trim(), username: username.trim(), role, temporaryPassword,
         ...(role === 'RESTAURANT' ? { restaurantId: Number(restaurantId) } : {}),
-        ...(role === 'DELIVERY' ? { riderId } : {}),
+        ...(role === 'DELIVERY' && riderId ? { riderId } : {}),
+        ...(role === 'DELIVERY' && !riderId ? {
+          deliveryPhone: deliveryPhone.trim() || undefined,
+          deliveryArea: deliveryArea.trim() || undefined,
+          deliveryVehicle: deliveryVehicle.trim() || undefined,
+        } : {}),
         ...(email.trim() ? { email: email.trim() } : {}),
         ...(mobile.trim() ? { mobile: mobile.trim() } : {}),
       });
       await load();
       setName(''); setUsername(''); setTemporaryPassword('');
       setRestaurantId(''); setRiderId(''); setEmail(''); setMobile('');
-      setNoticeKind('success'); setNotice('Partner account created in the backend. Share the temporary password — they must change it at first sign-in.');
+      setDeliveryPhone(''); setDeliveryArea(''); setDeliveryVehicle('');
+      setNoticeKind('success');
+      setNotice(created.deliveryProfileCreated
+        ? 'Delivery account created — rider profile auto-created and linked. Share the temporary password — they must change it at first sign-in.'
+        : 'Partner account created in the backend. Share the temporary password — they must change it at first sign-in.');
     } catch (e) {
       setNoticeKind('error'); setNotice(errText(e, 'Partner account could not be created.'));
     } finally { setBusyKey(null); }
@@ -2155,16 +2184,30 @@ function PartnerAccountsSection({ restaurants, partners }: {
               </select></label>
           )}
           {role === 'DELIVERY' && (
-            <label className="block sm:col-span-2"><span className={labelCls}>Linked delivery partner</span>
-              <select value={riderId} onChange={(e) => setRiderId(e.target.value)} className={inputCls}>
-                <option value="">Choose a delivery partner…</option>
-                {partners.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.area}</option>)}
-              </select>
-              {partners.length === 0 && (
+            <>
+              <label className="block sm:col-span-2"><span className={labelCls}>Linked delivery partner</span>
+                <select value={riderId} onChange={(e) => setRiderId(e.target.value)} className={inputCls}>
+                  <option value="">Auto-create new profile</option>
+                  {partners.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.area}</option>)}
+                </select>
                 <span className="mt-1 block text-xs text-suvai-muted">
-                  Create the delivery partner first in the Delivery Partners tab.
-                </span>
-              )}</label>
+                  Auto-create makes a new rider profile for this login and links it —
+                  no need to create the partner first.
+                </span></label>
+              {!riderId && (
+                <>
+                  <label className="block"><span className={labelCls}>Delivery phone (optional)</span>
+                    <input type="tel" value={deliveryPhone} placeholder="Defaults to mobile"
+                      onChange={(e) => setDeliveryPhone(e.target.value)} className={inputCls} /></label>
+                  <label className="block"><span className={labelCls}>Delivery area (optional)</span>
+                    <input value={deliveryArea} placeholder="Chennai"
+                      onChange={(e) => setDeliveryArea(e.target.value)} className={inputCls} /></label>
+                  <label className="block"><span className={labelCls}>Vehicle (optional)</span>
+                    <input value={deliveryVehicle} placeholder="Bike"
+                      onChange={(e) => setDeliveryVehicle(e.target.value)} className={inputCls} /></label>
+                </>
+              )}
+            </>
           )}
           <label className="block"><span className={labelCls}>Email (optional)</span>
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} /></label>
