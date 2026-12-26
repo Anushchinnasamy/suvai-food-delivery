@@ -214,6 +214,33 @@ class GatewayFiltersTest {
     }
 
     @Test
+    void catalogAdminGetRequiresJwtOtherCatalogGetsStayPublic() throws Exception {
+        // Admin catalog GETs are not public, unlike catalog browsing GETs.
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/admin"));
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/admin/restaurants"));
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/admin/stats"));
+        assertTrue(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/restaurants"));
+        assertTrue(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/administrator"));
+
+        var filter = new JwtAuthFilter(SECRET);
+        var anonymous = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/catalog/admin/restaurants"));
+        var called = new AtomicBoolean(false);
+        filter.filter(anonymous, recordingChain(called, new AtomicReference<>())).block();
+        assertFalse(called.get());
+        assertEquals(HttpStatus.UNAUTHORIZED, anonymous.getResponse().getStatusCode());
+
+        String token = token("admin-1", "ADMIN", Instant.now().plusSeconds(900).getEpochSecond());
+        var authenticated = MockServerWebExchange.from(MockServerHttpRequest
+                .get("/api/v1/catalog/admin/restaurants")
+                .header("Authorization", "Bearer " + token));
+        var headers = new AtomicReference<HttpHeaders>();
+        filter.filter(authenticated, recordingChain(called, headers)).block();
+        assertTrue(called.get());
+        assertEquals("ADMIN", headers.get().getFirst(CorrelationIds.USER_ROLE_HEADER));
+    }
+
+    @Test
     void rateLimiterAllowsCapacityThenRejects() {
         var filter = new RateLimitFilter(3, 3);
         assertTrue(filter.tryAcquire("1.2.3.4"));
