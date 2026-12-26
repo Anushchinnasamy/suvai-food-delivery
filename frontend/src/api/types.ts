@@ -160,9 +160,9 @@ export interface HelpView { id:number; category:string; message:string; orderId:
 export interface PaymentMethodView { id:number; type:string; label:string; detailMasked:string; isDefault:boolean; }
 export interface LoyaltyView { points:number;
   transactions:{ points:number; reason:string; orderId:string; createdAt:string }[]; }
-export const ACTIVE_STATUSES = ['PLACED','ACCEPTED','PREPARING','PARTNER_ASSIGNED','PICKED_UP','ON_THE_WAY','NEARBY'];
+export const ACTIVE_STATUSES = ['PLACED','ACCEPTED','PREPARING','WAITING_PARTNER_ASSIGNMENT','PARTNER_ASSIGNED','PICKED_UP','ON_THE_WAY','NEARBY'];
 export function statusLabel(status:string):string {
-  return ({ PLACED:'Order placed', ACCEPTED:'Accepted', PREPARING:'Being prepared',
+  return ({ PLACED:'Order placed', ACCEPTED:'Accepted', PREPARING:'Being prepared', WAITING_PARTNER_ASSIGNMENT:'Waiting for partner assignment',
     PARTNER_ASSIGNED:'Partner assigned', PICKED_UP:'Picked up', ON_THE_WAY:'On the way',
     NEARBY:'Nearby', DELIVERED:'Delivered', CANCELLED:'Cancelled' } as Record<string,string>)[status] ?? status;
 }
