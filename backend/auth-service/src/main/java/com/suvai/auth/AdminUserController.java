@@ -28,13 +28,16 @@ public class AdminUserController {
     public record CreateUserRequest(String name, String email, String mobile,
                                     String role, String username,
                                     String temporaryPassword, Long restaurantId,
-                                    String riderId) {
+                                    String riderId, String deliveryPhone,
+                                    String deliveryArea, String deliveryVehicle) {
     }
 
     /** Null fields keep their current value; see AdminUserService.updateUser. */
     public record UpdateUserRequest(String name, String email, String mobile,
                                     String role, String username, Long restaurantId,
-                                    String riderId, Boolean enabled) {
+                                    String riderId, Boolean enabled,
+                                    String deliveryPhone, String deliveryArea,
+                                    String deliveryVehicle) {
     }
 
     public record ResetPasswordRequest(String temporaryPassword) {
@@ -66,11 +69,12 @@ public class AdminUserController {
             @RequestHeader(value = CorrelationIds.USER_ID_HEADER, required = false) String userId,
             @RequestHeader(value = CorrelationIds.HEADER, required = false) String correlationId) {
         CreateUserRequest body = request == null
-                ? new CreateUserRequest(null, null, null, null, null, null, null, null)
+                ? new CreateUserRequest(null, null, null, null, null, null, null, null, null, null, null)
                 : request;
         return ApiResponse.ok(adminUsers.createUser(parseUserId(userId), body.name(),
                 body.email(), body.mobile(), body.role(), body.username(),
-                body.temporaryPassword(), body.restaurantId(), body.riderId()),
+                body.temporaryPassword(), body.restaurantId(), body.riderId(),
+                body.deliveryPhone(), body.deliveryArea(), body.deliveryVehicle()),
                 cid(correlationId));
     }
 
@@ -81,11 +85,12 @@ public class AdminUserController {
             @RequestHeader(value = CorrelationIds.USER_ID_HEADER, required = false) String userId,
             @RequestHeader(value = CorrelationIds.HEADER, required = false) String correlationId) {
         UpdateUserRequest body = request == null
-                ? new UpdateUserRequest(null, null, null, null, null, null, null, null)
+                ? new UpdateUserRequest(null, null, null, null, null, null, null, null, null, null, null)
                 : request;
         return ApiResponse.ok(adminUsers.updateUser(parseUserId(userId), id, body.name(),
                 body.email(), body.mobile(), body.role(), body.username(),
-                body.restaurantId(), body.riderId(), body.enabled()),
+                body.restaurantId(), body.riderId(), body.enabled(),
+                body.deliveryPhone(), body.deliveryArea(), body.deliveryVehicle()),
                 cid(correlationId));
     }
 
