@@ -127,8 +127,12 @@ class ProfileClient {
 
 @Component
 class AuthClient {
+    /** Mirrors auth-service UserView; restaurantId links a RESTAURANT
+     *  account to its catalog restaurant, riderId a DELIVERY account to
+     *  its delivery-partner row (stored as text there). */
     @JsonIgnoreProperties(ignoreUnknown=true)
-    record User(Long id,String name,String email,String mobile) {}
+    record User(Long id,String name,String email,String mobile,String role,
+                Long restaurantId,String riderId) {}
     private final RestClient http;
     AuthClient(@Value("${suvai.auth.base-url:http://localhost:8081}") String base){
         http=RestClient.builder().baseUrl(base).build(); }
@@ -138,6 +142,52 @@ class AuthClient {
                 .body(new ParameterizedTypeReference<ApiResponse<User>>() {});
             return r==null?null:r.data();
         }catch(Exception e){ return null; }
+    }
+    /**
+     * Strict read for partner authorisation: null only when the account
+     * genuinely does not exist (404); an unreachable auth service is a
+     * 503, never silently treated as "not linked".
+     */
+    User requireUser(Long userId){
+        try{ var r=http.get().uri("/api/v1/auth/internal/users/{id}",userId).retrieve()
+                .body(new ParameterizedTypeReference<ApiResponse<User>>() {});
+            return r==null?null:r.data();
+        }catch(org.springframework.web.client.HttpClientErrorException.NotFound e){
+            return null;
+        }catch(Exception e){
+            throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE,
+                "Account service is unavailable; please retry shortly"); }
+    }
+}
+@Component
+class TrackingClient {
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    record Tracking(String orderCode,String status,String deliveryOtp) {}
+    private final RestClient http;
+    TrackingClient(@Value("${suvai.tracking.base-url:http://localhost:8086}") String base){
+        http=RestClient.builder().baseUrl(base).build(); }
+    /**
+     * The delivery OTP is a random 4-digit code generated and stored by
+     * tracking-service (tracking_records.delivery_otp, created lazily on
+     * first tracking read) — it is not derivable from the order, so the
+     * rider-entered code is verified against tracking-service's record
+     * via its existing internal init/sync endpoint, which returns the
+     * stored OTP (creating the record first if the customer has not
+     * opened tracking yet; the customer then sees the same code).
+     * Any failure is a 503: an order is never delivered unverified.
+     */
+    String deliveryOtp(String orderCode,Long customerUserId){
+        try{ var r=http.post().uri("/api/v1/tracking/internal/orders/{code}/init",orderCode)
+                .body(Map.of("userId",customerUserId)).retrieve()
+                .body(new ParameterizedTypeReference<ApiResponse<Tracking>>() {});
+            if(r==null||r.data()==null||r.data().deliveryOtp()==null
+                    ||r.data().deliveryOtp().isBlank())
+                throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE,
+                    "Delivery OTP could not be verified right now; please retry");
+            return r.data().deliveryOtp();
+        }catch(ApiException e){throw e;}catch(Exception e){
+            throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE,
+                "Delivery OTP could not be verified right now; please retry"); }
     }
 }
 @Component
