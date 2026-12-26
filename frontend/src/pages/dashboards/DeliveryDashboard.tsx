@@ -81,11 +81,12 @@ function DeliveryDetails({ order }: { order: OrderView }) {
   );
 }
 
-export function DeliveryDashboard({ user, onBack, onSwitch, onLogin }: {
+export function DeliveryDashboard({ user, onBack, onSwitch, onLogin, onLogout }: {
   user: UserView | null;
   onBack: () => void;
   onSwitch: (k: DashboardKind) => void;
   onLogin: () => void;
+  onLogout?: () => void;
 }) {
   const { orders, loading, error, refresh, advance, busyCode, notice } = useOrders(!!user);
 
@@ -245,6 +246,7 @@ export function DeliveryDashboard({ user, onBack, onSwitch, onLogin }: {
       onBack={onBack}
       onSwitch={onSwitch}
       onLogin={onLogin}
+      onLogout={onLogout}
     >
       <Notice text={notice} />
       {user?.riderId != null && user.riderId !== '' && (
