@@ -52,11 +52,17 @@ const USER_KEY = 'suvai.user';
 export interface UserView {
   id: number;
   name: string;
-  email: string;
-  mobile: string;
+  /** Partner accounts may have no email / mobile / referral code. */
+  email: string | null;
+  mobile: string | null;
   role: string;
-  referralCode: string;
+  referralCode: string | null;
   verified: boolean;
+  /** Partner-login fields (absent for customer accounts). */
+  username?: string | null;
+  mustChangePassword?: boolean;
+  restaurantId?: number | null;
+  riderId?: number | string | null;
 }
 
 export interface AuthTokens {
@@ -64,13 +70,41 @@ export interface AuthTokens {
   refreshToken: string;
   expiresInSeconds: number;
   user: UserView;
+  /** Present on partner login / change-password responses. */
+  mustChangePassword?: boolean;
+}
+
+/** Partner account as managed from the admin dashboard. */
+export interface PartnerAccount {
+  id: number;
+  name: string;
+  username: string;
+  role: string;
+  restaurantId: number | null;
+  riderId: number | string | null;
+  enabled: boolean;
+  mustChangePassword: boolean;
+  tempPasswordExpiresAt: string | null;
+  createdAt: string;
+  lastLoginAt: string | null;
+  email: string | null;
+  mobile: string | null;
 }
 
 export function saveSession(tokens: AuthTokens) {
   clearApiCache();
   localStorage.setItem(ACCESS_KEY, tokens.accessToken);
   localStorage.setItem(REFRESH_KEY, tokens.refreshToken);
-  localStorage.setItem(USER_KEY, JSON.stringify(tokens.user));
+  // The forced-change flag may arrive at the top level, on the user,
+  // or both — persist it on the stored user either way so a reload
+  // still forces the change-password screen.
+  const existing = currentUser();
+  const user: UserView = {
+    ...tokens.user,
+    mustChangePassword: tokens.user.mustChangePassword ?? tokens.mustChangePassword
+      ?? (existing?.id === tokens.user.id ? existing.mustChangePassword : undefined) ?? false,
+  };
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
 export function clearSession() {
