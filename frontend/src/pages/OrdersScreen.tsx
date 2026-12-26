@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { localImage } from '../utils/images';
 import { SmartImage, SuvaiSpinner } from '../components/Spinner';
 import { useAutoDismiss } from '../hooks/useAutoDismiss';
+import { liveEta, fmtEtaTime } from '../utils/eta';
 
 const ink = 'rgb(var(--suvai-ink))';
 const muted = 'rgb(var(--suvai-muted))';
@@ -60,6 +61,11 @@ export function OrdersScreen({ onTrack, onReorder, onNavigate }: {
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('all');
   const [pendingCancel, setPendingCancel] = useState<OrderView | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -183,8 +189,7 @@ export function OrdersScreen({ onTrack, onReorder, onNavigate }: {
         {showActive && active.map((o) => {
           const tr = tracking[o.orderCode];
           const step = stepIndex(o.status);
-          const eta = tr?.etaMinutes ?? o.etaMinutes;
-          const arriving = new Date(new Date(o.createdAt).getTime() + (o.etaMinutes || 40) * 60000);
+          const eta = liveEta(tr ?? o, now);
           return (
             <article key={o.orderCode} className="animate-fade-up mt-6 overflow-hidden rounded-card border shadow-card"
               style={{ background: 'rgb(var(--suvai-surface))', borderColor: 'rgb(var(--suvai-gold) / .55)' }}>
@@ -198,8 +203,16 @@ export function OrdersScreen({ onTrack, onReorder, onNavigate }: {
                   Live · {o.status === 'PAYMENT_PENDING' ? 'Payment pending' : statusLabel(o.status)}
                 </span>
                 <span className="text-sm" style={{ color: muted }}>Order <b style={{ color: ink }}>#{o.orderCode}</b> · Placed {fmtDate(o.createdAt)}, {fmtTime(o.createdAt)}</span>
-                <span className="ml-auto inline-flex items-center gap-1.5 text-sm font-bold" style={{ color: ink }}>
-                  <Icon d={P.clock} size={16} /> Arriving by {fmtTime(arriving.toISOString())}{eta ? ` · ~${eta} min` : ''}
+                <span className="ml-auto inline-flex flex-wrap items-center gap-1.5 text-sm font-bold" style={{ color: ink }}>
+                  <Icon d={P.clock} size={16} />
+                  {eta.delayed ? 'Revised arrival' : 'Arriving'} by {fmtEtaTime(eta.etaAt)} · ~{eta.etaMinutes} min
+                  {eta.delayed && (
+                    <span className="rounded-full px-2 py-0.5 text-[11px] font-extrabold"
+                      style={{ background: '#FEF3C7', color: '#92400E' }}>
+                      Delayed by {eta.delayMinutes} min
+                      {eta.originalEtaAt ? ` · was ${fmtEtaTime(eta.originalEtaAt)}` : ''}
+                    </span>
+                  )}
                 </span>
                 <button onClick={() => onTrack(o.orderCode)} className="rounded-full border px-4 py-1.5 text-sm font-bold"
                   style={{ borderColor: gold, color: ink }}>View details</button>
