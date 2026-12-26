@@ -56,6 +56,14 @@ require a JWT at the gateway (excluded from public catalog browsing).
 - `POST /orders/{code}/assign {deliveryPartnerId}` — partner must be
   active + online; assignment stored on the order (`assigned_partner_id`,
   `assigned_at`); from PREPARING the order moves to PARTNER_ASSIGNED
+- `GET /orders/{code}` — complete order detail for the admin
+  click-through view: stored order (items, bill, payment, instructions,
+  status-event timeline, assigned partner, COD amount to collect) plus
+  best-effort enrichment — customer account name/email/mobile from
+  auth-service, restaurant area/cuisines/rating from catalog-service
+  (restaurants have no phone field), and group-order code/host/member
+  split from cart-service when the order came from a group. Enrichment
+  failures degrade to the stored order data, never an error.
 - `POST /orders/{code}/unassign` — before pickup only
 
 Orders in PREPARING with no assigned partner no longer auto-advance;
