@@ -116,7 +116,8 @@ export interface OrderView { id:number; orderCode:string; userId?:number; status
   itemSubtotal:number; couponDiscount:number; deliveryFee:number; gst:number; platformFee:number; tip:number;
   total:number; paymentMethod:string; paymentStatus:string; paymentRef:string|null; etaMinutes:number; createdAt:string;
   paymentProvider?:string|null; razorpayKeyId?:string|null; razorpayOrderId?:string|null;
-  amountPaise?:number; testMode?:boolean; deliveryPartner?:AssignedPartnerView|null; assignedAt?:string|null; }
+  amountPaise?:number; testMode?:boolean; deliveryPartner?:AssignedPartnerView|null; assignedAt?:string|null;
+  events?: OrderEventView[]; }
 export interface PaymentConfig { provider:string; razorpayEnabled?:boolean; testMode:boolean; keyId:string|null; }
 export interface LocalCartItem { dishId:number; restaurantId:number; restaurantName:string; name:string;
   price:number; veg:boolean; quantity:number; }
@@ -182,4 +183,24 @@ export interface MealContextView {
   currentMeal?: string | null;
   festival?: { name?: string; greeting?: string; subtitle?: string } | null;
   tiffinTime?: boolean | null; recommendedMeal?: string | null; fasting?: boolean | null;
+}
+
+export interface OrderEventView { fromStatus:string|null; toStatus:string; note:string|null; createdAt:string; }
+/** GET /api/v1/orders/admin/orders/{code} — complete admin order detail. */
+export interface AdminOrderDetail {
+  order: OrderView;
+  customer: { userId:number; accountName:string|null; email:string|null; mobile:string|null;
+    receiverName:string|null; receiverPhone:string|null };
+  address: { label:string|null; flat:string|null; street:string|null; landmark:string|null;
+    city:string|null; pinCode:string|null; fullAddress:string };
+  restaurant: { id:number; name:string; area:string|null; cuisines:string|null;
+    rating:number|null; ratingCount:number|null; deliveryTime:string|null;
+    costForTwo:number|null; pureVeg:boolean|null; openNow:boolean|null; phone:string|null };
+  group: { code:string; hostUserId:number; hostName:string; status:string; createdAt:string;
+    memberCount:number; itemCount:number; subtotal:number; deliveryFee:number;
+    grandTotal:number; orderedAt:string|null;
+    members:{ userId:number; displayName:string; host:boolean; itemCount:number;
+      subtotal:number; equalShare:number }[] } | null;
+  codCollectAmount: number;
+  updatedAt: string;
 }
