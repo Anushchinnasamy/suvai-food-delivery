@@ -9,7 +9,7 @@ import java.time.*;
 import java.util.*;
 @Service
 public class OrderService {
-    public static final List<String> FLOW=List.of("PLACED","ACCEPTED","PREPARING","PARTNER_ASSIGNED",
+    public static final List<String> FLOW=List.of("PLACED","ACCEPTED","PREPARING","WAITING_PARTNER_ASSIGNMENT","PARTNER_ASSIGNED",
         "PICKED_UP","ON_THE_WAY","NEARBY","DELIVERED");
     /** Statuses that count as an in-flight (active) order. */
     static final List<String> ACTIVE_STATUSES=FLOW.subList(0,FLOW.size()-1);
@@ -82,20 +82,32 @@ public class OrderService {
     private final NotificationClient notificationClient; private final ProfileClient profileClient;
     private final AuthClient authClient; private final CatalogClient catalogClient;
     private final GroupClient groupClient;
-    private final boolean progressionEnabled; private final long progressionSeconds;
+    private final boolean progressionEnabled;
+    private final long acceptDelaySeconds,preparingDelaySeconds,readyDelaySeconds,
+        pickupDelaySeconds,onTheWayDelaySeconds,nearbyDelaySeconds,deliveredDelaySeconds;
     public OrderService(OrderRepository orders,CouponRepository coupons,OrderStatusEventRepository events,
         DeliveryPartnerRepository partners,
         CartClient cartClient,PaymentClient paymentClient,WalletClient walletClient,
         NotificationClient notificationClient,ProfileClient profileClient,
         AuthClient authClient,CatalogClient catalogClient,GroupClient groupClient,
-        @Value("${suvai.order.demo-progression-enabled:true}") boolean progressionEnabled,
-        @Value("${suvai.order.progression-interval-seconds:25}") long progressionSeconds){
+        @Value("${suvai.order.progression-enabled:${suvai.order.demo-progression-enabled:true}}") boolean progressionEnabled,
+        @Value("${suvai.order.accept-delay-seconds:60}") long acceptDelaySeconds,
+        @Value("${suvai.order.preparing-delay-seconds:60}") long preparingDelaySeconds,
+        @Value("${suvai.order.ready-delay-seconds:180}") long readyDelaySeconds,
+        @Value("${suvai.order.pickup-delay-seconds:120}") long pickupDelaySeconds,
+        @Value("${suvai.order.on-the-way-delay-seconds:60}") long onTheWayDelaySeconds,
+        @Value("${suvai.order.nearby-delay-seconds:60}") long nearbyDelaySeconds,
+        @Value("${suvai.order.delivered-delay-seconds:60}") long deliveredDelaySeconds){
         this.orders=orders;this.coupons=coupons;this.events=events;this.partners=partners;
         this.cartClient=cartClient;
         this.paymentClient=paymentClient;this.walletClient=walletClient;
         this.notificationClient=notificationClient;this.profileClient=profileClient;
         this.authClient=authClient;this.catalogClient=catalogClient;this.groupClient=groupClient;
-        this.progressionEnabled=progressionEnabled;this.progressionSeconds=progressionSeconds;
+        this.progressionEnabled=progressionEnabled;
+        this.acceptDelaySeconds=acceptDelaySeconds;this.preparingDelaySeconds=preparingDelaySeconds;
+        this.readyDelaySeconds=readyDelaySeconds;this.pickupDelaySeconds=pickupDelaySeconds;
+        this.onTheWayDelaySeconds=onTheWayDelaySeconds;this.nearbyDelaySeconds=nearbyDelaySeconds;
+        this.deliveredDelaySeconds=deliveredDelaySeconds;
     }
     // ---- coupons ----
     public CouponView evaluate(Coupon c,int subtotal,int deliveryFee){
@@ -242,6 +254,7 @@ public class OrderService {
     static boolean isLegal(String from,String to){
         if(to.equals("CANCELLED")) return from.equals("PLACED")||from.equals("ACCEPTED")
             ||from.equals("PAYMENT_PENDING");
+        if(from.equals("PREPARING")&&to.equals("PARTNER_ASSIGNED")) return true;
         int f=FLOW.indexOf(from), t=FLOW.indexOf(to);
         return f>=0&&t==f+1;
     }
@@ -263,6 +276,8 @@ public class OrderService {
         if(to==null||!isLegal(o.status,to))
             throw ApiException.conflict("Cannot move order from "+o.status+" to "+to);
         if(to.equals("CANCELLED")) return cancelOrder(o,note==null?"Cancelled":note);
+        if(to.equals("PARTNER_ASSIGNED")&&o.assignedPartner==null)
+            throw ApiException.conflict("Assign a delivery partner before moving to PARTNER_ASSIGNED");
         String from=o.status; o.status=to; o.updatedAt=Instant.now();
         if(to.equals("DELIVERED")&&o.paymentStatus.equals("COD_PENDING")) o.paymentStatus="COD_COLLECTED";
         orders.save(o); events.save(new OrderStatusEvent(o,from,to,note));
@@ -285,28 +300,69 @@ public class OrderService {
         return view(o,true);
     }
     /**
-     * Demo progression: advance active orders one state per interval.
-     * Scheduled orders wait for their slot. An order in PREPARING with no
-     * assigned delivery partner waits there for an admin to assign one
-     * (assigning moves it to PARTNER_ASSIGNED); assigned orders and every
-     * other step progress as before.
+     * Server-side lifecycle progression. Runs whether or not any browser
+     * is open: PLACED -> ACCEPTED -> PREPARING ->
+     * WAITING_PARTNER_ASSIGNMENT, where it stops until an admin assigns
+     * a partner. After assignment it completes PARTNER_ASSIGNED ->
+     * PICKED_UP -> ON_THE_WAY -> NEARBY -> DELIVERED in the background.
+     * Each phase is due a configurable delay after the order entered it
+     * (updatedAt); overdue orders catch up through every due phase in
+     * one poll, so downtime/sleep does not stall delivery. Rows are
+     * locked for the poll, making concurrent schedulers idempotent.
      */
-    @Scheduled(fixedDelayString="${suvai.order.progression-interval-seconds:25}000")
+    @Scheduled(fixedDelayString="${suvai.order.progression-poll-seconds:15}000")
     @Transactional
     public void advanceActiveOrders(){
         if(!progressionEnabled) return;
         Instant now=Instant.now();
-        for(Order o:orders.findByStatusIn(ACTIVE_STATUSES)){
-            if(o.status.equals("PREPARING")&&o.assignedPartner==null) continue;
-            if(o.scheduledAt!=null&&o.scheduledAt.isAfter(now)&&o.status.equals("PLACED")) continue;
-            if(o.updatedAt.plusSeconds(Math.max(5,progressionSeconds-5)).isAfter(now)) continue;
-            String next=FLOW.get(FLOW.indexOf(o.status)+1);
-            String from=o.status; o.status=next; o.updatedAt=now;
-            if(next.equals("DELIVERED")&&o.paymentStatus.equals("COD_PENDING")) o.paymentStatus="COD_COLLECTED";
-            orders.save(o); events.save(new OrderStatusEvent(o,from,next,"Demo progression"));
+        for(Order o:orders.findByStatusInForUpdate(ACTIVE_STATUSES))
+            advanceDue(o,now);
+    }
+    private void advanceDue(Order o,Instant now){
+        while(ACTIVE_STATUSES.contains(o.status)){
+            String next=nextAutomaticStatus(o);
+            if(next==null) return; // waiting for admin assignment
+            Instant due=o.updatedAt.plusSeconds(delaySeconds(o.status));
+            if(o.status.equals("PLACED")&&o.scheduledAt!=null&&o.scheduledAt.isAfter(due))
+                due=o.scheduledAt;
+            if(due.isAfter(now)) return;
+            String from=o.status; o.status=next; o.updatedAt=due;
+            if(next.equals("DELIVERED")&&o.paymentStatus.equals("COD_PENDING"))
+                o.paymentStatus="COD_COLLECTED";
+            orders.save(o);
+            events.save(new OrderStatusEvent(o,from,next,"Automatic progression"));
             notifyStatus(o);
-            if(next.equals("DELIVERED")) profileClient.orderDelivered(o.userId,o.orderCode,o.total);
+            if(next.equals("DELIVERED"))
+                profileClient.orderDelivered(o.userId,o.orderCode,o.total);
         }
+    }
+    private String nextAutomaticStatus(Order o){
+        return switch(o.status){
+            case "PLACED"->"ACCEPTED";
+            case "ACCEPTED"->"PREPARING";
+            case "PREPARING"->o.assignedPartner==null
+                ?"WAITING_PARTNER_ASSIGNMENT":"PARTNER_ASSIGNED";
+            case "WAITING_PARTNER_ASSIGNMENT"->o.assignedPartner==null
+                ?null:"PARTNER_ASSIGNED";
+            case "PARTNER_ASSIGNED"->o.assignedPartner==null
+                ?"WAITING_PARTNER_ASSIGNMENT":"PICKED_UP";
+            case "PICKED_UP"->"ON_THE_WAY";
+            case "ON_THE_WAY"->"NEARBY";
+            case "NEARBY"->"DELIVERED";
+            default->null;
+        };
+    }
+    private long delaySeconds(String status){
+        return Math.max(0,switch(status){
+            case "PLACED"->acceptDelaySeconds;
+            case "ACCEPTED"->preparingDelaySeconds;
+            case "PREPARING"->readyDelaySeconds;
+            case "PARTNER_ASSIGNED"->pickupDelaySeconds;
+            case "PICKED_UP"->onTheWayDelaySeconds;
+            case "ON_THE_WAY"->nearbyDelaySeconds;
+            case "NEARBY"->deliveredDelaySeconds;
+            default->0;
+        });
     }
     // ---- admin (role checked in the controller: X-User-Role == ADMIN) ----
     @Transactional(readOnly=true)
@@ -555,7 +611,8 @@ public class OrderService {
             :transitionOrder(o,to,"Admin status update");
     }
     /**
-     * Assign (or reassign) an active, online partner. From PREPARING this
+     * Assign (or reassign) an active, online partner. From PREPARING or
+     * WAITING_PARTNER_ASSIGNMENT this
      * also moves the order to PARTNER_ASSIGNED with event + notification;
      * earlier/later statuses keep their status and only record the event.
      */
@@ -576,10 +633,10 @@ public class OrderService {
             &&!Objects.equals(o.assignedPartner.id,p.id);
         o.assignedPartner=p; o.assignedAt=Instant.now(); o.updatedAt=Instant.now();
         String note=(reassign?"Delivery partner reassigned: ":"Delivery partner assigned: ")+p.name;
-        if(o.status.equals("PREPARING")){
-            o.status="PARTNER_ASSIGNED";
+        if(o.status.equals("PREPARING")||o.status.equals("WAITING_PARTNER_ASSIGNMENT")){
+            String from=o.status; o.status="PARTNER_ASSIGNED";
             orders.save(o);
-            events.save(new OrderStatusEvent(o,"PREPARING","PARTNER_ASSIGNED",note));
+            events.save(new OrderStatusEvent(o,from,"PARTNER_ASSIGNED",note));
             notifyStatus(o);
         }else{
             orders.save(o);
@@ -587,11 +644,11 @@ public class OrderService {
         }
         return view(o,true);
     }
-    /** Unassign is only possible before pickup; PARTNER_ASSIGNED reverts to PREPARING. */
+    /** Unassign is only possible before pickup; PARTNER_ASSIGNED reverts to waiting. */
     @Transactional
     public OrderView unassignDeliveryPartner(String orderCode){
         Order o=requireOrder(orderCode);
-        if(!List.of("PLACED","ACCEPTED","PREPARING","PARTNER_ASSIGNED").contains(o.status))
+        if(!List.of("PLACED","ACCEPTED","PREPARING","WAITING_PARTNER_ASSIGNMENT","PARTNER_ASSIGNED").contains(o.status))
             throw ApiException.conflict("Delivery partner can no longer be unassigned"
                 +" (status "+o.status+")");
         if(o.assignedPartner==null&&!o.status.equals("PARTNER_ASSIGNED"))
@@ -600,9 +657,9 @@ public class OrderService {
         String note="Delivery partner unassigned"+(previous==null?"":": "+previous);
         o.assignedPartner=null; o.assignedAt=null; o.updatedAt=Instant.now();
         if(o.status.equals("PARTNER_ASSIGNED")){
-            o.status="PREPARING";
+            o.status="WAITING_PARTNER_ASSIGNMENT";
             orders.save(o);
-            events.save(new OrderStatusEvent(o,"PARTNER_ASSIGNED","PREPARING",note));
+            events.save(new OrderStatusEvent(o,"PARTNER_ASSIGNED","WAITING_PARTNER_ASSIGNMENT",note));
             notifyStatus(o);
         }else{
             orders.save(o);
@@ -662,6 +719,7 @@ public class OrderService {
             case "PLACED"->new String[]{"Order placed","Your order from "+o.restaurantName+" is confirmed."};
             case "ACCEPTED"->new String[]{"Restaurant accepted",o.restaurantName+" accepted your order."};
             case "PREPARING"->new String[]{"Food being prepared","Your food is being prepared at "+o.restaurantName+"."};
+            case "WAITING_PARTNER_ASSIGNMENT"->new String[]{"Waiting for partner assignment","Your food is ready at "+o.restaurantName+" and is waiting for a delivery partner to be assigned."};
             case "PARTNER_ASSIGNED"->new String[]{"Partner assigned","A delivery partner has been assigned to your order."};
             case "PICKED_UP"->new String[]{"Order picked up","Your order was picked up from "+o.restaurantName+"."};
             case "ON_THE_WAY"->new String[]{"On the way","Your food is on the way!"};
