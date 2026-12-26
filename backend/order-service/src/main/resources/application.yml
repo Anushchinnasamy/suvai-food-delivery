@@ -26,6 +26,8 @@ suvai:
     base-url: ${PROFILE_SERVICE_URL:http://localhost:8088}
   notification:
     base-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8087}
+  tracking:
+    base-url: ${TRACKING_SERVICE_URL:http://localhost:8086}
   order:
     progression-enabled: ${ORDER_PROGRESSION_ENABLED:true}
     progression-poll-seconds: ${ORDER_PROGRESSION_POLL_SECONDS:15}
