@@ -14,7 +14,9 @@ public class OrderController {
     /** Admin routes: the gateway forwards the JWT role; only ADMIN may pass. */
     private static void requireAdmin(String role){
         if(role==null||role.isBlank()) throw ApiException.unauthorized("Login required");
-        if(!"ADMIN".equals(role.trim())) throw ApiException.forbidden("Admin access required");
+        String r=role.trim();
+        if(!"ADMIN".equals(r)&&!"PLATFORM_ADMIN".equals(r))
+            throw ApiException.forbidden("Admin access required");
     }
     @GetMapping("/api/v1/orders/coupons")
     public ApiResponse<List<OrderService.CouponView>> coupons(
@@ -78,6 +80,14 @@ public class OrderController {
         @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
         requireAdmin(role);
         return ApiResponse.ok(service.adminOrders(search,status),cid(c)); }
+    /** Complete order detail for the admin click-through view. */
+    @GetMapping("/api/v1/orders/admin/orders/{code}")
+    public ApiResponse<OrderService.AdminOrderDetail> adminOrderDetail(
+        @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
+        @PathVariable String code,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        requireAdmin(role);
+        return ApiResponse.ok(service.adminOrderDetail(code),cid(c)); }
     @GetMapping("/api/v1/orders/admin/stats")
     public ApiResponse<OrderService.AdminStats> adminStats(
         @RequestHeader(value=CorrelationIds.USER_ROLE_HEADER,required=false) String role,
