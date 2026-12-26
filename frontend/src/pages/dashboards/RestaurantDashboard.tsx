@@ -217,10 +217,16 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
       case 'PREPARING':
         return (
           <ActionButton busy={busy}
-            onClick={() => void ordersState.advance(order, 'PARTNER_ASSIGNED', `Order ${order.orderCode} is ready for pickup.`)}>
+            onClick={() => void ordersState.advance(order,
+              order.deliveryPartner ? 'PARTNER_ASSIGNED' : 'WAITING_PARTNER_ASSIGNMENT',
+              order.deliveryPartner
+                ? `Order ${order.orderCode} is ready and partner assigned.`
+                : `Order ${order.orderCode} is ready — waiting for partner assignment.`)}>
             Ready for pickup
           </ActionButton>
         );
+      case 'WAITING_PARTNER_ASSIGNMENT':
+        return <span className="font-semibold text-[#9C2B1B]">Waiting for partner assignment</span>;
       default:
         return undefined;
     }
