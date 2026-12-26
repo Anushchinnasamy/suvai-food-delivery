@@ -11,6 +11,8 @@ interface OrderRepository extends JpaRepository<Order,Long> {
     List<Order> findByUserIdOrderByCreatedAtDesc(Long userId);
     List<Order> findByStatusIn(List<String> statuses);
 }
+interface DeliveryPartnerRepository extends JpaRepository<DeliveryPartner,Long> {
+}
 interface OrderStatusEventRepository extends JpaRepository<OrderStatusEvent,Long> {
     List<OrderStatusEvent> findByOrderIdOrderByCreatedAtAsc(Long orderId);
 }
