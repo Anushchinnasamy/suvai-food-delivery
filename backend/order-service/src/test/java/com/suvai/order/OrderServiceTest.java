@@ -17,6 +17,7 @@ class OrderServiceTest {
     private AuthClient authClient;
     private CatalogClient catalogClient;
     private GroupClient groupClient;
+    private TrackingClient trackingClient;
     private long nextPartnerId=100;
     private OrderService svc(OrderRepository orders,CouponRepository coupons,CartClient cart,
                              PaymentClient pay,WalletClient wallet){
@@ -39,8 +40,9 @@ class OrderServiceTest {
         authClient=mock(AuthClient.class);
         catalogClient=mock(CatalogClient.class);
         groupClient=mock(GroupClient.class);
+        trackingClient=mock(TrackingClient.class);
         return new OrderService(orders,coupons,events,partners,cart,pay,wallet,
-            notifications,profile,authClient,catalogClient,groupClient,progression,60,60,180,120,60,60,60);
+            notifications,profile,authClient,catalogClient,groupClient,trackingClient,progression,60,60,180,120,60,60,60);
     }
     private OrderService adminSvc(OrderRepository orders){
         return svc(orders,mock(CouponRepository.class),mock(CartClient.class),
@@ -458,7 +460,7 @@ class OrderServiceTest {
         o.assignedPartner=rider; o.assignedAt=Instant.now();
         when(orders.findByOrderCode("SUV9")).thenReturn(Optional.of(o));
         when(authClient.user(7L)).thenReturn(
-            new AuthClient.User(7L,"Anush C","anush@example.com","9876543210"));
+            new AuthClient.User(7L,"Anush C","anush@example.com","9876543210","CUSTOMER",null,null));
         when(catalogClient.restaurant(3L)).thenReturn(new CatalogClient.Restaurant(
             3L,"Biryani House","Thoraipakkam","Biryani",new java.math.BigDecimal("4.6"),
             1200,"25-35 mins",600,false,true));
@@ -502,4 +504,317 @@ class OrderServiceTest {
             ()->controller.adminOrderDetail("CUSTOMER","SUV9",null)).httpStatus());
         verify(service,never()).adminOrderDetail(any());
     }
+    // ---- partner dashboards ----
+    private void restaurantAccount(long userId,Long restaurantId){
+        when(authClient.requireUser(userId)).thenReturn(new AuthClient.User(
+            userId,"Kitchen","kitchen@example.com","9000000000","RESTAURANT",restaurantId,null));
+    }
+    private void deliveryAccount(long userId,String riderId){
+        when(authClient.requireUser(userId)).thenReturn(new AuthClient.User(
+            userId,"Rider","rider@example.com","9000000001","DELIVERY",null,riderId));
+    }
+    @Test void restaurantOrdersAndDetailOwnership(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        restaurantAccount(50L,3L);
+        Order placed=order("SUV1","PLACED");
+        Order preparing=order("SUV2","PREPARING"); preparing.id=2L;
+        preparing.receiverName="Priya";
+        Order pending=order("SUV3","PAYMENT_PENDING"); pending.id=3L;
+        when(orders.findByRestaurantIdOrderByCreatedAtDesc(3L))
+            .thenReturn(List.of(placed,preparing,pending));
+        var list=svc.restaurantOrders(50L,null,null);
+        assertEquals(List.of("SUV1","SUV2"),
+            list.stream().map(OrderService.OrderView::orderCode).toList()); // pending hidden
+        assertEquals(1,svc.restaurantOrders(50L,"priya",null).size());
+        assertEquals(1,svc.restaurantOrders(50L,null,"preparing").size());
+        verify(orders,atLeastOnce()).findByRestaurantIdOrderByCreatedAtDesc(3L);
+        Order other=order("SUVX","PLACED"); other.restaurantId=9L;
+        when(orders.findByOrderCode("SUV1")).thenReturn(Optional.of(placed));
+        when(orders.findByOrderCode("SUVX")).thenReturn(Optional.of(other));
+        assertEquals("SUV1",svc.restaurantOrderDetail(50L,"SUV1").order().orderCode());
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->svc.restaurantOrderDetail(50L,"SUVX")).httpStatus());
+        // unlinked account, unknown account and wrong stored role: all 403
+        restaurantAccount(51L,null);
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->svc.restaurantOrders(51L,null,null)).httpStatus());
+        when(authClient.requireUser(52L)).thenReturn(null);
+        assertThrows(ApiException.class,()->svc.restaurantOrders(52L,null,null));
+        when(authClient.requireUser(53L)).thenReturn(new AuthClient.User(
+            53L,"Cust","c@example.com","9000000002","CUSTOMER",3L,null));
+        assertThrows(ApiException.class,()->svc.restaurantOrders(53L,null,null));
+    }
+    @Test void restaurantStatusLegalRejectAndScope(){
+        OrderRepository orders=mock(OrderRepository.class);
+        PaymentClient pay=mock(PaymentClient.class);
+        var svc=svc(orders,mock(CouponRepository.class),mock(CartClient.class),pay,
+            mock(WalletClient.class));
+        restaurantAccount(50L,3L);
+        DeliveryPartner rider=partner(5L,"Karthik",true,true);
+        Order placed=order("SUV1","PLACED");
+        Order preparing=order("SUV2","PREPARING");
+        Order readyAssigned=order("SUV3","PREPARING"); readyAssigned.assignedPartner=rider;
+        Order waitingAssigned=order("SUV4","WAITING_PARTNER_ASSIGNMENT");
+        waitingAssigned.assignedPartner=rider;
+        Order reject=order("SUVR","PLACED"); reject.paymentMethod="UPI";
+        reject.paymentStatus="PAID";
+        Order other=order("SUVX","PLACED"); other.restaurantId=9L;
+        Map<String,Order> byCode=Map.of("SUV1",placed,"SUV2",preparing,"SUV3",readyAssigned,
+            "SUV4",waitingAssigned,"SUVR",reject,"SUVX",other);
+        when(orders.findByOrderCode(anyString()))
+            .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
+        assertEquals("ACCEPTED",svc.restaurantTransition(50L,"SUV1",
+            new OrderService.StatusRequest("accepted")).status());
+        assertEquals("PREPARING",svc.restaurantTransition(50L,"SUV1",
+            new OrderService.StatusRequest("PREPARING")).status());
+        assertEquals(409,assertThrows(ApiException.class,()->svc.restaurantTransition(
+            50L,"SUV1",new OrderService.StatusRequest("ACCEPTED"))).httpStatus()); // backwards
+        assertEquals(403,assertThrows(ApiException.class,()->svc.restaurantTransition(
+            50L,"SUV1",new OrderService.StatusRequest("PICKED_UP"))).httpStatus()); // delivery leg
+        assertEquals(400,assertThrows(ApiException.class,()->svc.restaurantTransition(
+            50L,"SUV1",new OrderService.StatusRequest("BOGUS"))).httpStatus());
+        assertEquals(400,assertThrows(ApiException.class,()->svc.restaurantTransition(
+            50L,"SUV1",null)).httpStatus());
+        // ready: waiting when unassigned, PARTNER_ASSIGNED when assigned
+        assertEquals("WAITING_PARTNER_ASSIGNMENT",svc.restaurantTransition(50L,"SUV2",
+            new OrderService.StatusRequest("WAITING_PARTNER_ASSIGNMENT")).status());
+        assertEquals(409,assertThrows(ApiException.class,()->svc.restaurantTransition(
+            50L,"SUV3",new OrderService.StatusRequest("WAITING_PARTNER_ASSIGNMENT"))).httpStatus());
+        assertEquals("PARTNER_ASSIGNED",svc.restaurantTransition(50L,"SUV3",
+            new OrderService.StatusRequest("PARTNER_ASSIGNED")).status());
+        assertEquals("PARTNER_ASSIGNED",svc.restaurantTransition(50L,"SUV4",
+            new OrderService.StatusRequest("PARTNER_ASSIGNED")).status());
+        // another restaurant's order is forbidden even for a legal move
+        assertEquals(403,assertThrows(ApiException.class,()->svc.restaurantTransition(
+            50L,"SUVX",new OrderService.StatusRequest("ACCEPTED"))).httpStatus());
+        assertEquals("PLACED",other.status);
+        // reject = cancel semantics with refund; too late once PREPARING
+        var rejected=svc.restaurantTransition(50L,"SUVR",
+            new OrderService.StatusRequest("CANCELLED"));
+        assertEquals("CANCELLED",rejected.status());
+        assertEquals("REFUNDED",rejected.paymentStatus());
+        verify(pay).refundByOrder("SUVR");
+        assertThrows(ApiException.class,()->svc.restaurantTransition(50L,"SUV1",
+            new OrderService.StatusRequest("CANCELLED")));
+    }
+    @Test void deliveryProfileResolutionAndSelfService(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        DeliveryPartner rider=partner(5L,"Karthik",false,true);
+        rider.linkedUserId=60L;
+        deliveryAccount(60L,null);
+        when(partners.findFirstByLinkedUserIdOrderByIdAsc(60L))
+            .thenReturn(Optional.of(rider));
+        assertEquals("Karthik",svc.deliveryProfile(60L).name());
+        var updated=svc.updateDeliveryProfile(60L,new OrderService.DeliveryProfileRequest(
+            " Karthik Raja ","9840011223","Thoraipakkam","TVS Jupiter"));
+        assertEquals("Karthik Raja",updated.name());
+        assertEquals("Thoraipakkam",updated.area());
+        assertFalse(updated.online()); assertTrue(updated.active());
+        assertEquals(4.8,updated.rating()); assertEquals(120,updated.trips());
+        assertEquals(60L,updated.linkedUserId());
+        assertEquals(400,assertThrows(ApiException.class,()->svc.updateDeliveryProfile(
+            60L,new OrderService.DeliveryProfileRequest(" ","9840011223","Adyar",null))).httpStatus());
+        assertTrue(svc.setDeliveryOnline(60L,new OrderService.OnlineRequest(true)).online());
+        assertTrue(rider.online);
+        assertEquals(400,assertThrows(ApiException.class,
+            ()->svc.setDeliveryOnline(60L,new OrderService.OnlineRequest(null))).httpStatus());
+        rider.active=false;
+        assertEquals(409,assertThrows(ApiException.class,
+            ()->svc.setDeliveryOnline(60L,new OrderService.OnlineRequest(true))).httpStatus());
+        rider.active=true;
+        // riderId (numeric text) resolves the row and records the link
+        DeliveryPartner byRiderId=partner(6L,"Priya",true,true);
+        deliveryAccount(61L,"6");
+        when(partners.findById(6L)).thenReturn(Optional.of(byRiderId));
+        assertEquals("Priya",svc.deliveryProfile(61L).name());
+        svc.updateDeliveryProfile(61L,new OrderService.DeliveryProfileRequest(
+            "Priya Nair","9840044556","Adyar","TVS Jupiter"));
+        assertEquals(61L,byRiderId.linkedUserId);
+        // no matching profile is an honest 404 (incl. non-numeric riderId)
+        deliveryAccount(62L,"RIDER-9");
+        assertEquals(404,assertThrows(ApiException.class,
+            ()->svc.deliveryProfile(62L)).httpStatus());
+        deliveryAccount(63L,"99");
+        assertEquals(404,assertThrows(ApiException.class,
+            ()->svc.deliveryProfile(63L)).httpStatus());
+        // riderId pointing at a row linked to someone else is 403
+        DeliveryPartner someoneElses=partner(7L,"Deepak",true,true);
+        someoneElses.linkedUserId=999L;
+        deliveryAccount(64L,"7");
+        when(partners.findById(7L)).thenReturn(Optional.of(someoneElses));
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->svc.deliveryProfile(64L)).httpStatus());
+        // wrong stored role is 403 even before profile lookup
+        when(authClient.requireUser(65L)).thenReturn(new AuthClient.User(
+            65L,"Cust","c@example.com","9000000002","CUSTOMER",null,null));
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->svc.deliveryProfile(65L)).httpStatus());
+    }
+    @Test void deliveryOrdersPoolDetailAndClaim(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        DeliveryPartner rider=partner(5L,"Karthik",true,true);
+        rider.linkedUserId=60L;
+        DeliveryPartner otherRider=partner(6L,"Priya",true,true);
+        otherRider.linkedUserId=61L;
+        deliveryAccount(60L,null); deliveryAccount(61L,null);
+        when(partners.findFirstByLinkedUserIdOrderByIdAsc(60L))
+            .thenReturn(Optional.of(rider));
+        when(partners.findFirstByLinkedUserIdOrderByIdAsc(61L))
+            .thenReturn(Optional.of(otherRider));
+        Order mine=order("SUVM","PARTNER_ASSIGNED"); mine.id=11L;
+        mine.assignedPartner=rider; mine.assignedAt=Instant.now();
+        Order mineDelivered=order("SUVD","DELIVERED"); mineDelivered.id=12L;
+        mineDelivered.assignedPartner=rider;
+        Order pool=order("SUVP","WAITING_PARTNER_ASSIGNMENT"); pool.id=13L;
+        Order poolTaken=order("SUVT","WAITING_PARTNER_ASSIGNMENT"); poolTaken.id=14L;
+        poolTaken.assignedPartner=otherRider;
+        Order preparing=order("SUVK","PREPARING"); preparing.id=15L;
+        when(orders.findByAssignedPartnerIdOrderByCreatedAtDesc(5L))
+            .thenReturn(List.of(mine,mineDelivered));
+        when(orders.findByStatusIn(List.of("WAITING_PARTNER_ASSIGNMENT")))
+            .thenReturn(List.of(pool,poolTaken));
+        var visible=svc.deliveryOrders(60L).stream()
+            .map(OrderService.OrderView::orderCode).toList();
+        assertTrue(visible.containsAll(List.of("SUVM","SUVD","SUVP")));
+        assertFalse(visible.contains("SUVT")); // claimed by someone else
+        Map<String,Order> byCode=new HashMap<>(Map.of("SUVM",mine,"SUVP",pool,
+            "SUVT",poolTaken,"SUVK",preparing));
+        when(orders.findByOrderCode(anyString()))
+            .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
+        when(orders.findByOrderCodeForUpdate(anyString()))
+            .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
+        assertEquals("SUVP",svc.deliveryOrderDetail(60L,"SUVP").order().orderCode());
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->svc.deliveryOrderDetail(60L,"SUVT")).httpStatus());
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->svc.deliveryOrderDetail(60L,"SUVK")).httpStatus());
+        // claim the pool order; the second rider then loses with 409
+        var claimed=svc.deliveryAccept(60L,"SUVP");
+        assertEquals("PARTNER_ASSIGNED",claimed.status());
+        assertEquals(5L,claimed.deliveryPartner().id());
+        assertNotNull(claimed.assignedAt());
+        assertEquals(409,assertThrows(ApiException.class,
+            ()->svc.deliveryAccept(61L,"SUVP")).httpStatus());
+        // offline / inactive riders cannot claim; order stays in the pool
+        Order pool2=order("SUVQ","WAITING_PARTNER_ASSIGNMENT"); pool2.id=16L;
+        byCode.put("SUVQ",pool2);
+        rider.online=false;
+        assertEquals(409,assertThrows(ApiException.class,
+            ()->svc.deliveryAccept(60L,"SUVQ")).httpStatus());
+        rider.online=true; rider.active=false;
+        assertThrows(ApiException.class,()->svc.deliveryAccept(60L,"SUVQ"));
+        rider.active=true;
+        assertNull(pool2.assignedPartner);
+        assertEquals("WAITING_PARTNER_ASSIGNMENT",pool2.status);
+        // not waiting yet: cannot claim a PREPARING order
+        assertEquals(409,assertThrows(ApiException.class,
+            ()->svc.deliveryAccept(60L,"SUVK")).httpStatus());
+        // accepting an assigned order: WAITING moves on, in-progress is idempotent
+        Order waitingMine=order("SUVW","WAITING_PARTNER_ASSIGNMENT"); waitingMine.id=17L;
+        waitingMine.assignedPartner=rider;
+        byCode.put("SUVW",waitingMine);
+        assertEquals("PARTNER_ASSIGNED",svc.deliveryAccept(60L,"SUVW").status());
+        assertEquals("PARTNER_ASSIGNED",svc.deliveryAccept(60L,"SUVM").status());
+        // another rider accepting my assigned order loses with 409
+        assertEquals(409,assertThrows(ApiException.class,
+            ()->svc.deliveryAccept(61L,"SUVM")).httpStatus());
+    }
+    @Test void deliveryStatusAndOtpDeliver(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        DeliveryPartner rider=partner(5L,"Karthik",true,true);
+        rider.linkedUserId=60L;
+        DeliveryPartner otherRider=partner(6L,"Priya",true,true);
+        deliveryAccount(60L,null);
+        when(partners.findFirstByLinkedUserIdOrderByIdAsc(60L))
+            .thenReturn(Optional.of(rider));
+        Order nearby=order("SUVN","NEARBY"); nearby.assignedPartner=rider;
+        Order onTheWay=order("SUVW","ON_THE_WAY"); onTheWay.id=2L;
+        onTheWay.assignedPartner=rider;
+        Order trackingDown=order("SUVT","NEARBY"); trackingDown.id=3L;
+        trackingDown.assignedPartner=rider;
+        Order others=order("SUVX","NEARBY"); others.id=4L;
+        others.assignedPartner=otherRider;
+        Order assigned=order("SUVA","PARTNER_ASSIGNED"); assigned.id=5L;
+        assigned.assignedPartner=rider;
+        Map<String,Order> byCode=Map.of("SUVN",nearby,"SUVW",onTheWay,"SUVT",trackingDown,
+            "SUVX",others,"SUVA",assigned);
+        when(orders.findByOrderCode(anyString()))
+            .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
+        when(trackingClient.deliveryOtp("SUVN",7L)).thenReturn("4321");
+        when(trackingClient.deliveryOtp("SUVT",7L)).thenThrow(new ApiException(
+            com.suvai.common.error.ErrorCode.SERVICE_UNAVAILABLE,"tracking down"));
+        // delivery leg only; DELIVERED needs the OTP endpoint
+        assertEquals(403,assertThrows(ApiException.class,()->svc.deliveryTransition(
+            60L,"SUVN",new OrderService.StatusRequest("DELIVERED"))).httpStatus());
+        assertEquals(403,assertThrows(ApiException.class,()->svc.deliveryTransition(
+            60L,"SUVA",new OrderService.StatusRequest("ACCEPTED"))).httpStatus());
+        assertEquals(400,assertThrows(ApiException.class,()->svc.deliveryTransition(
+            60L,"SUVA",new OrderService.StatusRequest("BOGUS"))).httpStatus());
+        assertEquals(403,assertThrows(ApiException.class,()->svc.deliveryTransition(
+            60L,"SUVX",new OrderService.StatusRequest("PICKED_UP"))).httpStatus());
+        assertEquals("PICKED_UP",svc.deliveryTransition(60L,"SUVA",
+            new OrderService.StatusRequest("PICKED_UP")).status());
+        assertEquals(409,assertThrows(ApiException.class,()->svc.deliveryTransition(
+            60L,"SUVA",new OrderService.StatusRequest("NEARBY"))).httpStatus()); // no skipping
+        assertEquals("ON_THE_WAY",svc.deliveryTransition(60L,"SUVA",
+            new OrderService.StatusRequest("ON_THE_WAY")).status());
+        assertEquals("NEARBY",svc.deliveryTransition(60L,"SUVA",
+            new OrderService.StatusRequest("NEARBY")).status());
+        // OTP guards: malformed 400, wrong 422, not mine 403, too early 409
+        assertEquals(400,assertThrows(ApiException.class,()->svc.deliveryDeliver(
+            60L,"SUVN",new OrderService.DeliverRequest("12"))).httpStatus());
+        assertEquals(400,assertThrows(ApiException.class,
+            ()->svc.deliveryDeliver(60L,"SUVN",null)).httpStatus());
+        assertEquals(422,assertThrows(ApiException.class,()->svc.deliveryDeliver(
+            60L,"SUVN",new OrderService.DeliverRequest("0000"))).httpStatus());
+        assertEquals("NEARBY",nearby.status);
+        assertEquals("COD_PENDING",nearby.paymentStatus);
+        assertEquals(403,assertThrows(ApiException.class,()->svc.deliveryDeliver(
+            60L,"SUVX",new OrderService.DeliverRequest("4321"))).httpStatus());
+        assertEquals(409,assertThrows(ApiException.class,()->svc.deliveryDeliver(
+            60L,"SUVW",new OrderService.DeliverRequest("4321"))).httpStatus());
+        verify(trackingClient,never()).deliveryOtp(eq("SUVW"),anyLong());
+        // tracking unavailable: 503, never delivered unverified
+        assertEquals(503,assertThrows(ApiException.class,()->svc.deliveryDeliver(
+            60L,"SUVT",new OrderService.DeliverRequest("4321"))).httpStatus());
+        assertEquals("NEARBY",trackingDown.status);
+        // correct OTP from NEARBY: delivered, COD collected, trip counted
+        var delivered=svc.deliveryDeliver(60L,"SUVN",
+            new OrderService.DeliverRequest("4321"));
+        assertEquals("DELIVERED",delivered.status());
+        assertEquals("COD_COLLECTED",delivered.paymentStatus());
+        assertEquals(121,rider.trips);
+        verify(profile).orderDelivered(7L,"SUVN",300);
+    }
+    @Test void partnerEndpointsRequirePartnerRole(){
+        OrderService service=mock(OrderService.class);
+        var controller=new OrderController(service);
+        assertEquals(401,assertThrows(ApiException.class,
+            ()->controller.restaurantOrders(null,"RESTAURANT",null,null,null)).httpStatus());
+        assertEquals(401,assertThrows(ApiException.class,
+            ()->controller.restaurantOrders("50",null,null,null,null)).httpStatus());
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->controller.restaurantOrders("50","CUSTOMER",null,null,null)).httpStatus());
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->controller.restaurantOrders("50","DELIVERY",null,null,null)).httpStatus());
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->controller.deliveryProfile("60","RESTAURANT",null)).httpStatus());
+        assertEquals(403,assertThrows(ApiException.class,()->controller.deliveryDeliver(
+            "60","ADMIN","SUV1",new OrderService.DeliverRequest("4321"),null)).httpStatus());
+        verify(service,never()).restaurantOrders(anyLong(),any(),any());
+        verify(service,never()).deliveryProfile(anyLong());
+        verify(service,never()).deliveryDeliver(anyLong(),any(),any());
+        when(service.restaurantOrders(50L,null,null)).thenReturn(List.of());
+        assertNotNull(controller.restaurantOrders("50","RESTAURANT",null,null,null).data());
+        when(service.deliveryProfile(60L)).thenReturn(new OrderService.DeliveryPartnerView(
+            5L,"Karthik","9840011223","Adyar",null,true,true,60L,4.8,120,0,
+            Instant.now(),Instant.now()));
+        assertEquals("Karthik",
+            controller.deliveryProfile("60","DELIVERY",null).data().name());
+    }
+
 }
