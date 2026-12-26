@@ -6,10 +6,12 @@ PLACED->ACCEPTED->PREPARING->WAITING_PARTNER_ASSIGNMENT->PARTNER_ASSIGNED
 order_status_events outbox-style history, cancel before PREPARING with
 payment refund. Server-side background progression (poll
 ORDER_PROGRESSION_POLL_SECONDS, default 15s; per-phase
-ORDER_ACCEPT/PREPARING/READY/PICKUP/ON_THE_WAY/NEARBY/DELIVERED_DELAY_SECONDS,
-defaults 60/60/180/120/60/60/60) runs with no browser open, stops at
+ORDER_ACCEPT/PREPARING/READY/PICKUP/ON_THE_WAY/NEARBY_DELAY_SECONDS,
+defaults 60/60/180/120/60/60) runs with no browser open, stops at
 WAITING_PARTNER_ASSIGNMENT until an admin assigns a partner, then
-completes to DELIVERED; scheduled orders wait for their slot. COD skips payment; WALLET tries
+advances to NEARBY and stops: only the assigned delivery partner can
+mark DELIVERED (OTP endpoint; admin/restaurant/customer/scheduler are
+blocked, COD is collected only then); scheduled orders wait for their slot. COD skips payment; WALLET tries
 profile-service internal debit, else documented simulated debit (Phase 4).
 Endpoints: POST/GET /api/v1/orders, GET /{code}, POST /{code}/cancel|advance,
 GET /{code}/reorder|invoice, GET /coupons, POST /api/v1/checkout/validate-coupon.
