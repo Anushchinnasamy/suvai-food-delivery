@@ -240,8 +240,17 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onLogout }: {
   const admin = isAdminRole(user?.role);
   const [tab, setTab] = useState<TabKey>('overview');
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeKind, setNoticeKind] = useState<'success' | 'error'>('success');
+  const [noticeSeq, setNoticeSeq] = useState(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const clearNotice = useCallback(() => setNotice(null), []);
+  const showSuccessNotice = useCallback((text: string | null) => {
+    setNoticeKind('success'); setNoticeSeq((n) => n + 1); setNotice(text);
+  }, []);
+  const changeTab = useCallback((next: TabKey) => {
+    setNotice(null); setTab(next);
+  }, []);
   const [modal, setModal] = useState<{
     title: string; fields: Field[]; initial: FormValues; submitLabel: string;
     submit: (v: FormValues) => Promise<void>;
@@ -344,12 +353,12 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onLogout }: {
     try {
       await run();
       await reload();
-      setNotice(done);
+      setNoticeKind('success'); setNoticeSeq((n) => n + 1); setNotice(done);
       setModal(null);
       return true;
     } catch (e) {
       const msg = errText(e, 'That change could not be saved. Please try again.');
-      setFormError(msg); setNotice(msg);
+      setFormError(msg); setNoticeKind('error'); setNoticeSeq((n) => n + 1); setNotice(msg);
       return false;
     } finally { setBusyKey(null); }
   }, []);
@@ -383,14 +392,14 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onLogout }: {
       user={user} requiredRole="ADMIN" onBack={onBack} onSwitch={onSwitch}
       onLogin={onLogin} onLogout={onLogout}
       sections={TABS} activeSection={tab}
-      onSectionSelect={(id) => setTab(id as TabKey)}>
-      <Notice text={notice} />
+      onSectionSelect={(id) => changeTab(id as TabKey)}>
+      <Notice key={noticeSeq} text={notice} onClose={clearNotice} timeoutMs={noticeKind === 'error' ? 6000 : 3500} />
 
       {tab === 'overview' && (
         <OverviewTab
           users={users} catalogStats={catalogStats} orderStats={orderStats}
           partners={partners} orders={orders} restaurants={restaurants} loading={loading} errors={errors}
-          onRefresh={() => { void refreshAll(); }} onTab={setTab}
+          onRefresh={() => { void refreshAll(); }} onTab={changeTab}
         />
       )}
       {tab === 'users' && (
@@ -417,7 +426,7 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onLogout }: {
           mutate={mutate}
           reload={() => Promise.all([loadRestaurants(), loadDishes(), loadStats()])}
           confirmDeactivate={confirmDeactivate}
-          onMenu={(id) => { setDishRestaurant(String(id)); setTab('menu'); void loadDishes(dishSearch, String(id)); }}
+          onMenu={(id) => { setDishRestaurant(String(id)); changeTab('menu'); void loadDishes(dishSearch, String(id)); }}
         />
       )}
       {tab === 'delivery' && (
@@ -466,7 +475,7 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onLogout }: {
       )}
       {tab === 'health' && <HealthTab onRefreshAll={() => { void refreshAll(); }} />}
       {tab === 'profile' && user && (
-        <ProfileTab user={user} onLogout={onLogout} setNotice={setNotice} />
+        <ProfileTab user={user} onLogout={onLogout} setNotice={showSuccessNotice} />
       )}
 
       {modal && (
@@ -1670,6 +1679,7 @@ function PartnerAccountsSection({ restaurants, partners }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeKind, setNoticeKind] = useState<'success' | 'error'>('success');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -1695,10 +1705,10 @@ function PartnerAccountsSection({ restaurants, partners }: {
 
   async function createAccount() {
     setNotice(null);
-    if (!name.trim() || !username.trim()) { setNotice('Enter the partner name and username.'); return; }
-    if (temporaryPassword.length < 8) { setNotice('Temporary password must be at least 8 characters.'); return; }
-    if (role === 'RESTAURANT' && !restaurantId) { setNotice('Choose the linked restaurant.'); return; }
-    if (role === 'DELIVERY' && !riderId) { setNotice('Choose the linked delivery partner.'); return; }
+    if (!name.trim() || !username.trim()) { setNoticeKind('error'); setNotice('Enter the partner name and username.'); return; }
+    if (temporaryPassword.length < 8) { setNoticeKind('error'); setNotice('Temporary password must be at least 8 characters.'); return; }
+    if (role === 'RESTAURANT' && !restaurantId) { setNoticeKind('error'); setNotice('Choose the linked restaurant.'); return; }
+    if (role === 'DELIVERY' && !riderId) { setNoticeKind('error'); setNotice('Choose the linked delivery partner.'); return; }
     setBusyKey('create');
     try {
       await api.post('/api/v1/auth/admin/partners', {
@@ -1711,22 +1721,22 @@ function PartnerAccountsSection({ restaurants, partners }: {
       await load();
       setName(''); setUsername(''); setTemporaryPassword('');
       setRestaurantId(''); setRiderId(''); setEmail(''); setMobile('');
-      setNotice('Partner account created in the backend. Share the temporary password — they must change it at first sign-in.');
+      setNoticeKind('success'); setNotice('Partner account created in the backend. Share the temporary password — they must change it at first sign-in.');
     } catch (e) {
-      setNotice(errText(e, 'Partner account could not be created.'));
+      setNoticeKind('error'); setNotice(errText(e, 'Partner account could not be created.'));
     } finally { setBusyKey(null); }
   }
   async function submitReset(account: PartnerAccount) {
-    if (resetPassword.length < 8) { setNotice('Temporary password must be at least 8 characters.'); return; }
+    if (resetPassword.length < 8) { setNoticeKind('error'); setNotice('Temporary password must be at least 8 characters.'); return; }
     setBusyKey(`reset-${account.id}`); setNotice(null);
     try {
       await api.post(`/api/v1/auth/admin/partners/${account.id}/reset-password`,
         { temporaryPassword: resetPassword });
       await load();
       setResetForId(null); setResetPassword('');
-      setNotice(`Password reset for ${account.name}. Share the new temporary password with them.`);
+      setNoticeKind('success'); setNotice(`Password reset for ${account.name}. Share the new temporary password with them.`);
     } catch (e) {
-      setNotice(errText(e, 'Password could not be reset.'));
+      setNoticeKind('error'); setNotice(errText(e, 'Password could not be reset.'));
     } finally { setBusyKey(null); }
   }
   async function setEnabled(account: PartnerAccount, enabled: boolean) {
@@ -1735,9 +1745,9 @@ function PartnerAccountsSection({ restaurants, partners }: {
     try {
       await api.post(`/api/v1/auth/admin/partners/${account.id}/${enabled ? 'enable' : 'disable'}`);
       await load();
-      setNotice(`${account.name} is now ${enabled ? 'enabled' : 'disabled'}.`);
+      setNoticeKind('success'); setNotice(`${account.name} is now ${enabled ? 'enabled' : 'disabled'}.`);
     } catch (e) {
-      setNotice(errText(e, 'Account could not be updated.'));
+      setNoticeKind('error'); setNotice(errText(e, 'Account could not be updated.'));
     } finally { setBusyKey(null); }
   }
   const linkedLabel = (a: PartnerAccount) => {
@@ -1760,7 +1770,7 @@ function PartnerAccountsSection({ restaurants, partners }: {
         partners sign in with username + password and must replace the temporary
         password at first sign-in.
       </p>
-      <div className="mt-4"><Notice text={notice} /></div>
+      <div className="mt-4"><Notice text={notice} onClose={() => setNotice(null)} timeoutMs={noticeKind === 'error' ? 6000 : 3500} /></div>
       <form className="mt-4 rounded-card border border-suvai-border bg-suvai-cream/60 p-4"
         onSubmit={(e) => e.preventDefault()}>
         <h3 className="font-display text-base font-extrabold">Create partner account</h3>
