@@ -49,10 +49,10 @@ class TrackingServiceTest {
     @Test void timelineEtaAndPartnerDerivation(){
         var svc=svc(order("ON_THE_WAY"));
         var v=svc.track(7L,"SUV123");
-        assertEquals(8,v.timeline().size());
+        assertEquals(9,v.timeline().size());
         assertEquals("done",v.timeline().get(0).state());
-        assertEquals("current",v.timeline().get(5).state()); // ON_THE_WAY
-        assertEquals("pending",v.timeline().get(7).state());
+        assertEquals("current",v.timeline().get(6).state()); // ON_THE_WAY
+        assertEquals("pending",v.timeline().get(8).state());
         assertNotNull(v.timeline().get(0).at()); // timestamps mirrored
         assertNotNull(v.partner()); // assigned at/after PARTNER_ASSIGNED
         assertTrue(v.partner().rating()>=4.7&&v.partner().trips()>0);
@@ -67,6 +67,13 @@ class TrackingServiceTest {
         assertTrue(TrackingService.etaMinutes("PREPARING",now.minusSeconds(600),now)<25);
         assertEquals(0.0,TrackingService.distanceRemaining("DELIVERED",4.0));
         assertEquals(1.0,TrackingService.progress("DELIVERED"));
+    }
+    @Test void waitingForPartnerAssignmentHeadline(){
+        var v=svc(order("WAITING_PARTNER_ASSIGNMENT")).track(7L,"SUV123");
+        assertEquals("Waiting for partner assignment",v.headline());
+        assertEquals("Waiting for partner assignment",v.timeline().get(3).label());
+        assertEquals("current",v.timeline().get(3).state());
+        assertNull(v.partner());
     }
     @Test void otpGeneratedAndStable(){
         var svc=svc(order("PREPARING"));
