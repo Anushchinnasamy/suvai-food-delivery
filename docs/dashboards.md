@@ -32,7 +32,12 @@ Order status changes go through the existing state machine
 (`PLACED → ACCEPTED → PREPARING → WAITING_PARTNER_ASSIGNMENT →
 PARTNER_ASSIGNED → PICKED_UP →
 ON_THE_WAY → NEARBY → DELIVERED`, cancel from `PLACED`/`ACCEPTED`),
-which the order service enforces server-side.
+which the order service enforces server-side. Background progression
+stops at `WAITING_PARTNER_ASSIGNMENT` until assignment and at `NEARBY`
+afterwards: only the assigned delivery partner marks `DELIVERED`, by
+confirming the customer's OTP. Restaurant order cards/details show the
+assigned partner (name/phone/vehicle/area/online/assigned time) or
+"Waiting for partner assignment".
 
 ## Known API gaps (shown honestly in the UI)
 
