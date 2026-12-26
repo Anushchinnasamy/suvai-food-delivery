@@ -15,7 +15,7 @@ import {
   api, apiUrl, API_BASE, saveSession, updateStoredUser,
   type AuthTokens, type PartnerAccount, type UserView,
 } from '../../api/client';
-import { ACTIVE_STATUSES, type AreaView, type OrderView, type RestaurantView } from '../../api/types';
+import { ACTIVE_STATUSES, statusLabel, type AdminOrderDetail, type AreaView, type OrderView, type RestaurantView } from '../../api/types';
 import {
   DashboardShell, StatGrid, StatCard, Section, EmptyState, LoadingRows,
   OrderCard, Notice, RefreshButton, ActionButton,
@@ -1363,6 +1363,308 @@ function MenuTab({ dishes, restaurants, search, restaurantId, loading, error, bu
   );
 }
 
+
+/* ---------------- complete order detail ---------------- */
+
+const fullDateTime = (iso: string | null | undefined) => iso
+  ? new Date(iso).toLocaleString('en-IN', {
+      weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+      hour: 'numeric', minute: '2-digit',
+    })
+  : '—';
+const pretty = (v: string | null | undefined) =>
+  v ? v.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : '—';
+
+function DetailRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-1 text-sm">
+      <span className="shrink-0 text-suvai-muted">{label}</span>
+      <span className="min-w-0 text-right font-semibold">{value ?? '—'}</span>
+    </div>
+  );
+}
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-card border border-suvai-border bg-suvai-cream/50 p-4">
+      <h4 className="font-display text-base font-extrabold">{title}</h4>
+      <div className="mt-2">{children}</div>
+    </section>
+  );
+}
+
+function OrderDetailModal({ detail, loading, error, partners, busyKey, onClose,
+  onRetry, onAssign, onUnassign, onStatus }: {
+  detail: AdminOrderDetail | null; loading: boolean; error: string | null;
+  partners: DeliveryPartner[]; busyKey: string | null;
+  onClose: () => void; onRetry: () => void;
+  onAssign: (partnerId: number) => void; onUnassign: () => void;
+  onStatus: (toStatus: string) => void;
+}) {
+  const [partnerChoice, setPartnerChoice] = useState('');
+  const [statusChoice, setStatusChoice] = useState('');
+  const o = detail?.order;
+  useEffect(() => {
+    setPartnerChoice(o?.deliveryPartner ? String(o.deliveryPartner.id) : '');
+    const i = o ? ORDER_FLOW.indexOf(o.status) : -1;
+    setStatusChoice(i >= 0 && i < ORDER_FLOW.length - 1 ? ORDER_FLOW[i + 1] : '');
+  }, [o?.orderCode, o?.status, o?.deliveryPartner?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+  const assignable = partners.filter((p) => p.active && p.online);
+  const active = o ? ACTIVE_STATUSES.includes(o.status) : false;
+  const next = o && ORDER_FLOW.indexOf(o.status) >= 0
+    && ORDER_FLOW.indexOf(o.status) < ORDER_FLOW.length - 1
+    ? ORDER_FLOW[ORDER_FLOW.indexOf(o.status) + 1] : '';
+  const cancellable = o ? ['PLACED', 'ACCEPTED', 'PAYMENT_PENDING'].includes(o.status) : false;
+  return createPortal(
+    <div className="fixed inset-0 z-[200] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
+      role="dialog" aria-modal="true" aria-label="Complete order details"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="max-h-[94dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-t-3xl bg-suvai-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-suvai-ink shadow-card sm:rounded-card sm:pb-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-suvai-muted">Complete order details</p>
+            <h3 className="truncate font-display text-2xl font-extrabold">
+              {o ? o.orderCode : 'Order details'}
+            </h3>
+            {o && <p className="text-sm text-suvai-muted">{fullDateTime(o.createdAt)} · {statusLabel(o.status)}</p>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close"
+            className="shrink-0 rounded-full border border-suvai-border px-3 py-1.5 font-display text-sm font-bold active:scale-95">
+            ✕
+          </button>
+        </div>
+
+        {loading && !detail ? (
+          <div className="mt-5"><LoadingRows label="Loading complete order details" /></div>
+        ) : error && !detail ? (
+          <div className="mt-5">
+            <EmptyState title="Order details could not be loaded" body={error} />
+            <div className="mt-3"><ActionButton onClick={onRetry}>Retry</ActionButton></div>
+          </div>
+        ) : detail && o ? (
+          <div className="mt-5 space-y-3">
+            {loading && <p className="text-xs font-semibold text-suvai-muted">Refreshing…</p>}
+            {error && <p role="alert" className="rounded-card border border-[#E5B7AE] bg-[#FDF1EF] px-4 py-3 text-sm font-semibold text-[#9C2B1B]">{error}</p>}
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <DetailSection title="Customer">
+                <DetailRow label="Account name" value={detail.customer.accountName} />
+                <DetailRow label="Customer ID" value={`#${detail.customer.userId}`} />
+                <DetailRow label="Email" value={detail.customer.email} />
+                <DetailRow label="Account mobile" value={detail.customer.mobile} />
+                <DetailRow label="Receiver" value={detail.customer.receiverName} />
+                <DetailRow label="Receiver phone" value={detail.customer.receiverPhone
+                  ? <a className="underline" href={`tel:${detail.customer.receiverPhone}`}>{detail.customer.receiverPhone}</a> : null} />
+              </DetailSection>
+              <DetailSection title="Delivery address">
+                <DetailRow label="Label" value={detail.address.label} />
+                <DetailRow label="Flat / door" value={detail.address.flat} />
+                <DetailRow label="Street" value={detail.address.street} />
+                <DetailRow label="Landmark" value={detail.address.landmark} />
+                <DetailRow label="City" value={detail.address.city} />
+                <DetailRow label="PIN code" value={detail.address.pinCode} />
+                <p className="mt-2 border-t border-suvai-border pt-2 text-sm font-semibold">{detail.address.fullAddress}</p>
+                <DetailRow label="Contactless" value={o.contactless ? 'Yes' : 'No'} />
+                <DetailRow label="Scheduled for" value={o.scheduledAt ? fullDateTime(o.scheduledAt) : 'As soon as possible'} />
+                <DetailRow label="ETA" value={`${o.etaMinutes} mins`} />
+              </DetailSection>
+              <DetailSection title="Restaurant">
+                <DetailRow label="Name" value={detail.restaurant.name} />
+                <DetailRow label="Restaurant ID" value={`#${detail.restaurant.id}`} />
+                <DetailRow label="Area" value={detail.restaurant.area} />
+                <DetailRow label="Cuisines" value={detail.restaurant.cuisines} />
+                <DetailRow label="Rating" value={detail.restaurant.rating != null
+                  ? `★ ${Number(detail.restaurant.rating).toFixed(1)}${detail.restaurant.ratingCount != null ? ` (${detail.restaurant.ratingCount})` : ''}` : null} />
+                <DetailRow label="Delivery time" value={detail.restaurant.deliveryTime} />
+                <DetailRow label="Cost for two" value={detail.restaurant.costForTwo != null ? money(detail.restaurant.costForTwo) : null} />
+                <DetailRow label="Pure veg" value={detail.restaurant.pureVeg == null ? null : detail.restaurant.pureVeg ? 'Yes' : 'No'} />
+                <DetailRow label="Open now" value={detail.restaurant.openNow == null ? null : detail.restaurant.openNow ? 'Yes' : 'No'} />
+                <DetailRow label="Phone" value={detail.restaurant.phone} />
+              </DetailSection>
+              <DetailSection title="Payment">
+                <DetailRow label="Method" value={pretty(o.paymentMethod)} />
+                <DetailRow label="Status" value={pretty(o.paymentStatus)} />
+                <DetailRow label="Payment reference" value={o.paymentRef} />
+                {detail.codCollectAmount > 0 && (
+                  <p className="mt-2 rounded-card bg-[#FFF3E2] px-3 py-2 text-sm font-extrabold text-[#8A5A00]">
+                    Collect {money(detail.codCollectAmount)} cash on delivery
+                  </p>
+                )}
+              </DetailSection>
+            </div>
+
+            <DetailSection title={`Items (${o.items.reduce((a, i) => a + i.quantity, 0)})`}>
+              <ul className="divide-y divide-suvai-border">
+                {o.items.map((i, idx) => (
+                  <li key={`${i.dishId}-${idx}`} className="py-2.5 text-sm">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="min-w-0 font-semibold">
+                        <span aria-hidden className={`mr-1.5 inline-block h-2 w-2 rounded-full ${i.veg ? 'bg-[#176B34]' : 'bg-[#9C2B1B]'}`} />
+                        {i.quantity} × {i.name}
+                      </span>
+                      <span className="shrink-0 font-extrabold">{money(i.lineTotal)}</span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-suvai-muted">
+                      {money(i.unitPrice)} each{i.addonTotal ? ` · add-ons ${money(i.addonTotal)}` : ''}
+                      {i.addons?.length ? ` · ${i.addons.join(', ')}` : ''}
+                      {i.spiceLevel ? ` · spice: ${i.spiceLevel}` : ''}
+                    </p>
+                    {i.instructions && <p className="mt-0.5 text-xs font-semibold">Item note: {i.instructions}</p>}
+                  </li>
+                ))}
+              </ul>
+              {o.instructions && (
+                <p className="mt-2 rounded-card bg-suvai-surface px-3 py-2 text-sm">
+                  <b>Cooking / delivery instructions:</b> {o.instructions}
+                </p>
+              )}
+            </DetailSection>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <DetailSection title="Bill breakdown">
+                <DetailRow label="Item subtotal" value={money(o.itemSubtotal)} />
+                <DetailRow label={o.couponCode ? `Coupon ${o.couponCode}` : 'Coupon discount'}
+                  value={o.couponDiscount ? `− ${money(o.couponDiscount)}` : money(0)} />
+                <DetailRow label="Delivery fee" value={o.deliveryFee ? money(o.deliveryFee) : 'FREE'} />
+                <DetailRow label="GST" value={money(o.gst)} />
+                <DetailRow label="Platform fee" value={money(o.platformFee)} />
+                <DetailRow label="Tip" value={money(o.tip)} />
+                <div className="mt-2 border-t border-suvai-border pt-2">
+                  <DetailRow label="Total" value={<span className="font-display text-lg font-extrabold">{money(o.total)}</span>} />
+                </div>
+              </DetailSection>
+              <DetailSection title="Status timeline">
+                {o.events && o.events.length > 0 ? (
+                  <ol className="space-y-2.5">
+                    {o.events.map((e, idx) => (
+                      <li key={idx} className="flex gap-2.5 text-sm">
+                        <span aria-hidden className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${idx === o.events!.length - 1 ? 'bg-suvai-primary' : 'bg-suvai-gold'}`} />
+                        <span className="min-w-0">
+                          <b>{statusLabel(e.toStatus)}</b>
+                          <span className="block text-xs text-suvai-muted">
+                            {fullDateTime(e.createdAt)}{e.note ? ` · ${e.note}` : ''}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : <p className="text-sm text-suvai-muted">No status events recorded yet.</p>}
+                <DetailRow label="Last updated" value={fullDateTime(detail.updatedAt)} />
+              </DetailSection>
+            </div>
+
+            {detail.group && (
+              <DetailSection title="Group order">
+                <DetailRow label="Group code" value={detail.group.code} />
+                <DetailRow label="Host" value={`${detail.group.hostName} (#${detail.group.hostUserId})`} />
+                <DetailRow label="Group status" value={pretty(detail.group.status)} />
+                <DetailRow label="Members / items" value={`${detail.group.memberCount} members · ${detail.group.itemCount} items`} />
+                <DetailRow label="Group subtotal" value={money(detail.group.subtotal)} />
+                <DetailRow label="Group delivery fee" value={money(detail.group.deliveryFee)} />
+                <DetailRow label="Group total" value={money(detail.group.grandTotal)} />
+                <DetailRow label="Ordered at" value={detail.group.orderedAt ? fullDateTime(detail.group.orderedAt) : null} />
+                {detail.group.members.length > 0 && (
+                  <ul className="mt-2 divide-y divide-suvai-border border-t border-suvai-border">
+                    {detail.group.members.map((m) => (
+                      <li key={m.userId} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+                        <span className="min-w-0 font-semibold">
+                          {m.displayName}{m.host ? ' (host)' : ''}
+                          <span className="block text-xs font-normal text-suvai-muted">
+                            {m.itemCount} items · subtotal {money(m.subtotal)}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-bold">share {money(Number(m.equalShare))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </DetailSection>
+            )}
+
+            <DetailSection title="Delivery partner">
+              {o.deliveryPartner ? (
+                <>
+                  <DetailRow label="Name" value={o.deliveryPartner.name} />
+                  <DetailRow label="Phone" value={<a className="underline" href={`tel:${o.deliveryPartner.phone}`}>{o.deliveryPartner.phone}</a>} />
+                  <DetailRow label="Vehicle" value={o.deliveryPartner.vehicle} />
+                  <DetailRow label="Area" value={o.deliveryPartner.area} />
+                  <DetailRow label="Online" value={o.deliveryPartner.online ? 'Yes' : 'No'} />
+                  <DetailRow label="Rating / trips" value={`★ ${Number(o.deliveryPartner.rating).toFixed(1)} · ${o.deliveryPartner.trips} trips`} />
+                  <DetailRow label="Assigned at" value={o.assignedAt ? fullDateTime(o.assignedAt) : null} />
+                </>
+              ) : (
+                <p className={`text-sm font-semibold ${active ? 'text-[#9C2B1B]' : 'text-suvai-muted'}`}>
+                  No delivery partner assigned{active ? ' — assign one below.' : '.'}
+                </p>
+              )}
+              {active && (
+                <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
+                  <select aria-label="Delivery partner" value={partnerChoice}
+                    onChange={(e) => setPartnerChoice(e.target.value)}
+                    className="rounded-full border border-suvai-border bg-suvai-surface px-4 py-2.5 text-base outline-none sm:text-sm">
+                    <option value="">Choose online partner…</option>
+                    {assignable.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.area} · {p.activeOrderCount} active
+                      </option>
+                    ))}
+                    {o.deliveryPartner && !assignable.some((p) => p.id === o.deliveryPartner?.id) && (
+                      <option value={o.deliveryPartner.id}>{o.deliveryPartner.name} (current)</option>
+                    )}
+                  </select>
+                  <ActionButton busy={busyKey === `assign-${o.orderCode}`}
+                    onClick={() => { if (partnerChoice) onAssign(Number(partnerChoice)); }}>
+                    {o.deliveryPartner ? 'Reassign' : 'Assign partner'}
+                  </ActionButton>
+                </div>
+              )}
+              {active && o.deliveryPartner
+                && !['PICKED_UP', 'ON_THE_WAY', 'NEARBY'].includes(o.status) && (
+                <div className="mt-2">
+                  <ActionButton tone="ghost" busy={busyKey === `unassign-${o.orderCode}`}
+                    onClick={onUnassign}>Unassign partner</ActionButton>
+                </div>
+              )}
+            </DetailSection>
+
+            {(next || cancellable) && (
+              <DetailSection title="Order actions">
+                <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                  <select aria-label="New status" value={statusChoice}
+                    onChange={(e) => setStatusChoice(e.target.value)}
+                    className="rounded-full border border-suvai-border bg-suvai-surface px-4 py-2.5 text-base outline-none sm:text-sm">
+                    {next && <option value={next}>{statusLabel(next)}</option>}
+                    {cancellable && <option value="CANCELLED">Cancel order</option>}
+                  </select>
+                  <ActionButton busy={busyKey === `status-${o.orderCode}`}
+                    onClick={() => {
+                      if (!statusChoice) return;
+                      if (statusChoice === 'CANCELLED'
+                        && !window.confirm(`Cancel order ${o.orderCode}? Refund rules will apply.`)) return;
+                      onStatus(statusChoice);
+                    }}>
+                    Update status
+                  </ActionButton>
+                </div>
+              </DetailSection>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 /* ---------------- Orders + assignment ---------------- */
 
 function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
@@ -1374,6 +1676,29 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
 }) {
   const [statusChoice, setStatusChoice] = useState<Record<string, string>>({});
   const [partnerChoice, setPartnerChoice] = useState<Record<string, string>>({});
+  const [detailCode, setDetailCode] = useState<string | null>(null);
+  const [detail, setDetail] = useState<AdminOrderDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const loadDetail = useCallback(async (code: string) => {
+    setDetailLoading(true);
+    try {
+      setDetail(await api.getFresh<AdminOrderDetail>(
+        `/api/v1/orders/admin/orders/${encodeURIComponent(code)}`));
+      setDetailError(null);
+    } catch (e) {
+      setDetailError(errText(e, 'Could not load complete order details. Please retry.'));
+    } finally { setDetailLoading(false); }
+  }, []);
+  const openDetail = useCallback((code: string) => {
+    setDetailCode(code); setDetail(null); setDetailError(null);
+    void loadDetail(code);
+  }, [loadDetail]);
+  /** Detail actions reload the list AND the open detail from the backend. */
+  const reloadWithDetail = useCallback(async () => {
+    await reload();
+    if (detailCode) await loadDetail(detailCode);
+  }, [reload, detailCode, loadDetail]);
   const assignable = partners.filter((p) => p.active && p.online);
   const nextStatus = (o: OrderView) => {
     const i = ORDER_FLOW.indexOf(o.status);
@@ -1412,9 +1737,15 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
                 const chosenPartner = partnerChoice[o.orderCode]
                   ?? (o.deliveryPartner ? String(o.deliveryPartner.id) : '');
                 return (
-                  <OrderCard key={o.orderCode} order={o}
+                  <div key={o.orderCode} className="cursor-pointer"
+                    onClick={() => openDetail(o.orderCode)}>
+                  <OrderCard order={o}
                     footer={(
-                      <div className="mt-3 space-y-3 border-t border-suvai-border pt-3">
+                      <div className="mt-3 space-y-3 border-t border-suvai-border pt-3"
+                        onClick={(e) => e.stopPropagation()}>
+                        <ActionButton tone="ghost" onClick={() => openDetail(o.orderCode)}>
+                          View complete details
+                        </ActionButton>
                         <p className="text-xs text-suvai-muted">
                           Deliver to {o.address} · {o.receiverName} · {o.receiverPhone}
                           {o.userId ? ` · customer #${o.userId}` : ''}
@@ -1497,6 +1828,7 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
                         )}
                       </div>
                     )} />
+                  </div>
                 );
               })}
             </div>
@@ -1505,6 +1837,31 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
             )}
           </>
         )}
+      {detailCode && (
+        <OrderDetailModal detail={detail} loading={detailLoading} error={detailError}
+          partners={partners} busyKey={busyKey}
+          onClose={() => { setDetailCode(null); setDetail(null); setDetailError(null); }}
+          onRetry={() => void loadDetail(detailCode)}
+          onAssign={(partnerId) => {
+            const partner = partners.find((p) => p.id === partnerId);
+            void mutate(`assign-${detailCode}`,
+              () => api.post(`/api/v1/orders/admin/orders/${detailCode}/assign`,
+                { deliveryPartnerId: partnerId }),
+              `${partner?.name ?? 'Partner'} assigned to order ${detailCode}.`,
+              reloadWithDetail);
+          }}
+          onUnassign={() => {
+            void mutate(`unassign-${detailCode}`,
+              () => api.post(`/api/v1/orders/admin/orders/${detailCode}/unassign`),
+              `Delivery partner removed from order ${detailCode}.`, reloadWithDetail);
+          }}
+          onStatus={(toStatus) => {
+            void mutate(`status-${detailCode}`,
+              () => api.post(`/api/v1/orders/admin/orders/${detailCode}/status`, { toStatus }),
+              `Order ${detailCode} moved to ${toStatus.replace(/_/g, ' ')}.`,
+              reloadWithDetail);
+          }} />
+      )}
     </Section>
   );
 }
