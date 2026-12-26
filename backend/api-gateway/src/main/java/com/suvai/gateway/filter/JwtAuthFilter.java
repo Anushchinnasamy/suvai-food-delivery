@@ -22,6 +22,7 @@ import java.util.List;
  * catalog), health checks and
  * the payment provider config GET (safe fields only: provider, enabled,
  * test-mode and the public Razorpay key id — never the secret).
+ * Internal service-to-service paths are blocked outright (404).
  * Valid tokens are forwarded as X-User-Id / X-User-Role headers, plus
  * X-Token-Version when the token carries a "tv" claim. Client-supplied
  * identity headers are always overwritten/stripped, never trusted.
@@ -64,6 +65,13 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         var request = exchange.getRequest();
+        // Service-to-service internal endpoints are never public: they
+        // are reached directly between services with the internal
+        // service key, never through the gateway.
+        if (isInternalPath(request.getPath().value())) {
+            return ErrorResponses.write(exchange, HttpStatus.NOT_FOUND,
+                    "NOT_FOUND", "Not found");
+        }
         if (isPublic(request.getMethod(), request.getPath().value())) {
             // Public routes get no identity: strip any client-supplied
             // identity headers so they can never be spoofed downstream.
@@ -72,6 +80,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
                         headers.remove(CorrelationIds.USER_ID_HEADER);
                         headers.remove(CorrelationIds.USER_ROLE_HEADER);
                         headers.remove(CorrelationIds.TOKEN_VERSION_HEADER);
+                        headers.remove(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER);
                     }))
                     .build();
             return chain.filter(stripped);
@@ -96,9 +105,16 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
                     } else {
                         headers.remove(CorrelationIds.TOKEN_VERSION_HEADER);
                     }
+                    headers.remove(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER);
                 }))
                 .build();
         return chain.filter(mutated);
+    }
+
+    /** Internal service-to-service paths (…/internal/…) stay off the gateway. */
+    public static boolean isInternalPath(String path) {
+        return path != null && (path.contains("/internal/")
+                || path.endsWith("/internal"));
     }
 
     public static boolean isPublic(HttpMethod method, String path) {
