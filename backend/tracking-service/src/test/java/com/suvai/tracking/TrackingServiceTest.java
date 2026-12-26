@@ -9,6 +9,10 @@ class TrackingServiceTest {
     private final Map<String,TrackingRecord> recordStore=new HashMap<>();
     private final List<TrackingEvent> eventStore=new ArrayList<>();
     private TrackingService svc(OrderClient.Order order){
+        return svc(new java.util.concurrent.atomic.AtomicReference<>(order));
+    }
+    private TrackingService svc(
+            java.util.concurrent.atomic.AtomicReference<OrderClient.Order> current){
         TrackingRecordRepository records=mock(TrackingRecordRepository.class);
         when(records.findByOrderCode(anyString())).thenAnswer(i->Optional.ofNullable(recordStore.get(i.getArgument(0))));
         when(records.save(any())).thenAnswer(i->{TrackingRecord r=i.getArgument(0);
@@ -21,10 +25,13 @@ class TrackingServiceTest {
         doAnswer(i->{eventStore.removeIf(e->e.orderCode.equals(i.getArgument(0)));return null;})
             .when(events).deleteByOrderCode(anyString());
         OrderClient orders=mock(OrderClient.class);
-        when(orders.order(anyString())).thenReturn(order);
+        when(orders.order(anyString())).thenAnswer(i->current.get());
         return new TrackingService(records,events,orders);
     }
     private OrderClient.Order order(String status){
+        return order(status,null);
+    }
+    private OrderClient.Order order(String status,OrderClient.DeliveryPartner partner){
         Instant t0=Instant.now().minusSeconds(600);
         List<OrderClient.Event> ev=new ArrayList<>();
         int idx=TrackingService.FLOW.indexOf(status);
@@ -33,7 +40,11 @@ class TrackingServiceTest {
                 TrackingService.FLOW.get(i),"step",t0.plusSeconds(i*120L)));
         return new OrderClient.Order(1L,"SUV123",7L,status,"Biryani House",3L,
             List.of(new OrderClient.Item(101L,"Chicken Biryani",false,299,1,299)),
-            "Flat 4B, OMR","Anush",349,"UPI","PAID",0,35,t0,ev);
+            "Flat 4B, OMR","Anush",349,"UPI","PAID",0,35,t0,ev,partner);
+    }
+    private OrderClient.DeliveryPartner realPartner(String name){
+        return new OrderClient.DeliveryPartner(5L,name,"9000011111","Adyar",
+            "Honda Activa",true,4.6,321);
     }
     @Test void timelineEtaAndPartnerDerivation(){
         var svc=svc(order("ON_THE_WAY"));
@@ -80,5 +91,35 @@ class TrackingServiceTest {
         var svc2=svc(order("PREPARING"));
         assertThrows(ApiException.class,()->svc2.rate(7L,"SUV123",
             new TrackingService.RatingRequest(5,5,null,0))); // not delivered yet
+    }
+    @Test void assignedPartnerShownEarlyAndSyncedEveryRead(){
+        var current=new java.util.concurrent.atomic.AtomicReference<>(
+            order("PREPARING",realPartner("Real Rider")));
+        var svc=svc(current);
+        var v=svc.track(7L,"SUV123");
+        // assigned partner shows even before PARTNER_ASSIGNED
+        assertNotNull(v.partner());
+        assertEquals("Real Rider",v.partner().name());
+        assertEquals("9000011111",v.partner().phone());
+        assertEquals("Honda Activa",v.partner().vehicle());
+        assertEquals(4.6,v.partner().rating()); assertEquals(321,v.partner().trips());
+        // reassign is reflected on the next sync
+        current.set(order("PARTNER_ASSIGNED",realPartner("Second Rider")));
+        assertEquals("Second Rider",svc.track(7L,"SUV123").partner().name());
+        // unassign before pickup clears the partner again
+        current.set(order("PREPARING",null));
+        assertNull(svc.track(7L,"SUV123").partner());
+    }
+    @Test void simulatedFallbackOnlyFromPartnerAssigned(){
+        var current=new java.util.concurrent.atomic.AtomicReference<>(order("PREPARING"));
+        var svc=svc(current);
+        assertNull(svc.track(7L,"SUV123").partner());
+        current.set(order("PARTNER_ASSIGNED")); // no admin assignment
+        var simulated=svc.track(7L,"SUV123").partner();
+        assertNotNull(simulated);
+        assertTrue(simulated.rating()>=4.7&&simulated.trips()>0);
+        // a later real assignment replaces the simulated partner
+        current.set(order("PICKED_UP",realPartner("Real Rider")));
+        assertEquals("Real Rider",svc.track(7L,"SUV123").partner().name());
     }
 }
