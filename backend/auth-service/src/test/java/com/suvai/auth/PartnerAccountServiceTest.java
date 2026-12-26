@@ -51,6 +51,12 @@ class PartnerAccountServiceTest {
             savedUser.set(inv.getArgument(0));
             return inv.getArgument(0);
         });
+        lenient().when(users.saveAndFlush(any())).thenAnswer(inv -> {
+            UserAccount u = inv.getArgument(0);
+            if (u.getId() == null) setId(u, 77L);
+            savedUser.set(u);
+            return u;
+        });
         lenient().when(refreshTokens.save(any())).thenAnswer(inv -> {
             savedRefresh.set(inv.getArgument(0));
             return inv.getArgument(0);
@@ -155,16 +161,18 @@ class PartnerAccountServiceTest {
     }
 
     @Test
-    void createPartnerRequiresRestaurantOrRiderLink() {
+    void createPartnerRequiresRestaurantLinkDeliveryAutoCreates() {
         when(users.existsByUsernameIgnoreCase(any())).thenReturn(false);
         ApiException noRestaurant = assertThrows(ApiException.class, () -> partners.createPartner(
                 1L, "Kitchen One", "kitchen.one", "RESTAURANT", "temp-pass-123",
                 null, null, null, null));
         assertEquals(400, noRestaurant.httpStatus());
-        ApiException noRider = assertThrows(ApiException.class, () -> partners.createPartner(
+        // DELIVERY with no selected rider auto-creates + links a profile.
+        var rider = partners.createPartner(
                 1L, "Rider One", "rider.one", "DELIVERY", "temp-pass-123",
-                null, "  ", null, null));
-        assertEquals(400, noRider.httpStatus());
+                null, "  ", null, "9876543210", null, "Adyar", null);
+        assertTrue(rider.deliveryProfileCreated());
+        assertEquals("9077", rider.riderId());
         // Customer role and short temporary passwords are rejected too.
         assertThrows(ApiException.class, () -> partners.createPartner(
                 1L, "Cust", "cust.one", "CUSTOMER", "temp-pass-123",
@@ -313,5 +321,24 @@ class PartnerAccountServiceTest {
         when(users.existsByRole(Role.ADMIN)).thenReturn(true);
         assertFalse(partners.bootstrapAdminIfNeeded("root.admin", "boot-temp-123"));
         verify(users, never()).save(any());
+    }
+
+    @Test
+    void linkRiderInternalIdempotentAndRoleChecked() {
+        UserAccount rider = partnerUser(3L, "rider.one", Role.DELIVERY,
+                "temp-pass-123", null, null);
+        when(users.findByIdForUpdate(3L)).thenReturn(Optional.of(rider));
+        assertEquals("55", partners.linkRiderInternal(3L, "55", false));
+        assertEquals("55", rider.getRiderId());
+        // Same link again is idempotent; a different one conflicts unless stale.
+        assertEquals("55", partners.linkRiderInternal(3L, "55", false));
+        assertEquals(409, assertThrows(ApiException.class,
+                () -> partners.linkRiderInternal(3L, "56", false)).httpStatus());
+        assertEquals("56", partners.linkRiderInternal(3L, "56", true));
+        UserAccount kitchen = partnerUser(4L, "kitchen.one", Role.RESTAURANT,
+                "temp-pass-123", 42L, null);
+        when(users.findByIdForUpdate(4L)).thenReturn(Optional.of(kitchen));
+        assertEquals(403, assertThrows(ApiException.class,
+                () -> partners.linkRiderInternal(4L, "55", false)).httpStatus());
     }
 }
