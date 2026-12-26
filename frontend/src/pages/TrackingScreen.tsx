@@ -222,6 +222,11 @@ export function TrackingScreen({ orderCode, onBack, onNavigate, onReorder }: {
                       {eta.originalEtaAt ? ` · originally ${fmtEtaTime(eta.originalEtaAt)}` : ''}
                     </div>
                   )}
+                  {!delivered && track.status === 'NEARBY' && (
+                    <div className="mt-1 text-[11px] font-semibold text-suvai-muted">
+                      Partner nearby — share your OTP; ETA holds until the partner confirms delivery
+                    </div>
+                  )}
                   {!delivered && track.status === 'WAITING_PARTNER_ASSIGNMENT' && (
                     <div className="mt-1 text-[11px] font-semibold text-suvai-muted">
                       ETA updates until a partner is assigned
