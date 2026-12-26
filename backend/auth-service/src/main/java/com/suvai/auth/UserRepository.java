@@ -19,4 +19,9 @@ public interface UserRepository extends JpaRepository<UserAccount, Long> {
     boolean existsByUsernameIgnoreCase(String username);
     List<UserAccount> findByRoleNotOrderByCreatedAtDesc(Role role);
     boolean existsByRole(Role role);
+
+    // Admin user management (all roles, newest first).
+    List<UserAccount> findAllByOrderByCreatedAtDesc();
+    List<UserAccount> findByRoleOrderByCreatedAtDesc(Role role);
+    long countByRoleAndEnabledTrue(Role role);
 }
