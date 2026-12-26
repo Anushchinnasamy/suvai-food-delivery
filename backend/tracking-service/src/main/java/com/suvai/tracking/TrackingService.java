@@ -1,5 +1,6 @@
 package com.suvai.tracking;
 import com.suvai.common.error.ApiException;
+import com.suvai.common.eta.EtaCalculator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
@@ -24,7 +25,6 @@ public class TrackingService {
     public static final List<String> LABELS=List.of("Order placed","Restaurant accepted",
         "Food being prepared","Waiting for partner assignment","Delivery partner assigned","Picked up from restaurant",
         "On the way","Nearby","Delivered");
-    private static final int[] ETA_BY_STEP={35,32,25,20,18,14,10,4,0};
     private static final double[] DIST_FRACTION={1.0,1.0,0.95,0.9,0.85,0.7,0.45,0.15,0.0};
     private record Partner(String name,double rating,int trips,String vehicle,String phone) {}
     private static final List<Partner> PARTNERS=List.of(
@@ -39,7 +39,9 @@ public class TrackingService {
     public record PartnerView(String name,double rating,int trips,String vehicle,String phone) {}
     public record TrackingView(String orderCode,String status,String headline,String restaurantName,
         Long restaurantId,String address,String receiverName,List<OrderClient.Item> items,int total,
-        String paymentMethod,String paymentStatus,int etaMinutes,double distanceKm,double totalDistanceKm,
+        String paymentMethod,String paymentStatus,int etaMinutes,int originalEtaMinutes,
+        Instant originalEtaAt,Instant etaAt,Instant etaUpdatedAt,boolean delayed,int delayMinutes,
+        double distanceKm,double totalDistanceKm,
         double progress,String deliveryOtp,PartnerView partner,List<StepView> timeline,
         boolean cancellable,Integer foodRating,Integer partnerRating,String ratingComment,int tipAdded,
         Instant orderCreatedAt) {}
@@ -145,11 +147,17 @@ public class TrackingService {
         PartnerView partner=r.partnerName==null?null:new PartnerView(r.partnerName,
             r.partnerRating==null?0:r.partnerRating,r.partnerTrips==null?0:r.partnerTrips,
             r.partnerVehicle,r.partnerPhone);
+        var eta=EtaCalculator.estimate(r.status,
+            o!=null&&o.originalEtaMinutes()!=null?o.originalEtaMinutes()
+                :o!=null?o.etaMinutes():35,
+            r.orderCreatedAt,o==null?null:o.scheduledAt(),
+            atByStatus.get(r.status),now);
         return new TrackingView(r.orderCode,r.status,headline(r.status),r.restaurantName,r.restaurantId,
             o==null?null:o.address(),o==null?null:o.receiverName(),
             o==null||o.items()==null?List.of():o.items(),o==null?0:o.total(),
             o==null?null:o.paymentMethod(),o==null?null:o.paymentStatus(),
-            etaMinutes(r.status,atByStatus.get(r.status),now),
+            eta.etaMinutes(),eta.originalEtaMinutes(),eta.originalEtaAt(),eta.etaAt(),
+            eta.etaUpdatedAt(),eta.delayed(),eta.delayMinutes(),
             distanceRemaining(r.status,r.totalDistanceKm),r.totalDistanceKm,progress(r.status),
             r.deliveryOtp,partner,timeline,
             r.status.equals("PLACED")||r.status.equals("ACCEPTED"),
@@ -170,15 +178,11 @@ public class TrackingService {
             default->status;
         };
     }
-    /** ETA counts down from the step's base estimate by time spent in the step. */
+    /** Dynamic ETA: counts down, then holds at the step floor so the
+     *  revised arrival time keeps moving when a step overruns. */
     static int etaMinutes(String status,Instant statusSince,Instant now){
-        int idx=FLOW.indexOf(status);
-        if(idx<0) return 0;
-        int base=ETA_BY_STEP[idx];
-        if(base==0||statusSince==null) return base;
-        long elapsedMin=Math.max(0,Duration.between(statusSince,now).toMinutes());
-        int floor=idx<FLOW.size()-1?ETA_BY_STEP[idx+1]:0;
-        return (int)Math.max(floor,base-elapsedMin);
+        Instant created=statusSince!=null?statusSince:now;
+        return EtaCalculator.estimate(status,35,created,null,statusSince,now).etaMinutes();
     }
     static double distanceRemaining(String status,double totalKm){
         int idx=FLOW.indexOf(status);
