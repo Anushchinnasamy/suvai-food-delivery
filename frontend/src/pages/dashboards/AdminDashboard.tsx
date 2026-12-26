@@ -83,7 +83,7 @@ const TABS: { id: TabKey; label: string }[] = [
   { id: 'profile', label: 'Profile' },
 ];
 
-const ORDER_FLOW = ['PLACED', 'ACCEPTED', 'PREPARING', 'PARTNER_ASSIGNED',
+const ORDER_FLOW = ['PLACED', 'ACCEPTED', 'PREPARING', 'WAITING_PARTNER_ASSIGNMENT', 'PARTNER_ASSIGNED',
   'PICKED_UP', 'ON_THE_WAY', 'NEARBY', 'DELIVERED'];
 const ROLES = ['CUSTOMER', 'RESTAURANT', 'DELIVERY', 'ADMIN'];
 const MEAL_TAGS = ['BREAKFAST', 'LUNCH', 'DINNER', 'SNACKS', 'DESSERTS', 'ALL_DAY'];
@@ -1422,6 +1422,7 @@ function OrderDetailModal({ detail, loading, error, partners, busyKey, onClose,
   const active = o ? ACTIVE_STATUSES.includes(o.status) : false;
   const next = o && ORDER_FLOW.indexOf(o.status) >= 0
     && ORDER_FLOW.indexOf(o.status) < ORDER_FLOW.length - 1
+    && !(o.status === 'WAITING_PARTNER_ASSIGNMENT' && !o.deliveryPartner)
     ? ORDER_FLOW[ORDER_FLOW.indexOf(o.status) + 1] : '';
   const cancellable = o ? ['PLACED', 'ACCEPTED', 'PAYMENT_PENDING'].includes(o.status) : false;
   return createPortal(
@@ -1603,7 +1604,7 @@ function OrderDetailModal({ detail, loading, error, partners, busyKey, onClose,
                 </>
               ) : (
                 <p className={`text-sm font-semibold ${active ? 'text-[#9C2B1B]' : 'text-suvai-muted'}`}>
-                  No delivery partner assigned{active ? ' — assign one below.' : '.'}
+                  {o.status === 'WAITING_PARTNER_ASSIGNMENT' ? 'Waiting for partner assignment — assign one below to continue delivery.' : `No delivery partner assigned${active ? ' — assign one below.' : '.'}`}
                 </p>
               )}
               {active && (
@@ -1701,6 +1702,7 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
   }, [reload, detailCode, loadDetail]);
   const assignable = partners.filter((p) => p.active && p.online);
   const nextStatus = (o: OrderView) => {
+    if (o.status === 'WAITING_PARTNER_ASSIGNMENT' && !o.deliveryPartner) return '';
     const i = ORDER_FLOW.indexOf(o.status);
     return i >= 0 && i < ORDER_FLOW.length - 1 ? ORDER_FLOW[i + 1] : '';
   };
@@ -1714,7 +1716,7 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
           className="rounded-full border border-suvai-border bg-suvai-cream px-4 py-2.5 text-base outline-none sm:text-sm">
           <option value="">All statuses</option>
           {[...ORDER_FLOW, 'CANCELLED', 'PAYMENT_PENDING'].map((s) => (
-            <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
+            <option key={s} value={s}>{statusLabel(s)}</option>
           ))}
         </select>
       </div>
@@ -1756,7 +1758,7 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
                               {' '}· {o.deliveryPartner.phone} · {o.deliveryPartner.area}
                               {o.assignedAt ? ` · assigned ${timeLabel(o.assignedAt)}` : ''}</>
                           ) : active ? (
-                            <span className="font-semibold text-[#9C2B1B]">No delivery partner assigned</span>
+                            <span className="font-semibold text-[#9C2B1B]">{o.status === 'WAITING_PARTNER_ASSIGNMENT' ? 'Waiting for partner assignment — assign a partner to continue delivery' : 'No delivery partner assigned'}</span>
                           ) : 'No delivery partner assigned'}
                         </p>
                         {active && (
@@ -1807,7 +1809,7 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
                               value={chosenStatus}
                               onChange={(e) => setStatusChoice((p) => ({ ...p, [o.orderCode]: e.target.value }))}
                               className="rounded-full border border-suvai-border bg-suvai-surface px-4 py-2.5 text-base outline-none sm:text-sm">
-                              {next && <option value={next}>{next.replace(/_/g, ' ')}</option>}
+                              {next && <option value={next}>{statusLabel(next)}</option>}
                               {['PLACED', 'ACCEPTED', 'PAYMENT_PENDING'].includes(o.status) && (
                                 <option value="CANCELLED">CANCELLED</option>
                               )}
@@ -1820,7 +1822,7 @@ function OrdersTab({ orders, partners, search, status, loading, error, busyKey,
                                 void mutate(`status-${o.orderCode}`,
                                   () => api.post(`/api/v1/orders/admin/orders/${o.orderCode}/status`,
                                     { toStatus: chosenStatus }),
-                                  `Order ${o.orderCode} moved to ${chosenStatus.replace(/_/g, ' ')}.`, reload);
+                                  `Order ${o.orderCode} moved to ${statusLabel(chosenStatus)}.`, reload);
                               }}>
                               Update status
                             </ActionButton>
