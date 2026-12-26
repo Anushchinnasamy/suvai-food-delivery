@@ -16,7 +16,8 @@ import java.util.List;
 
 /**
  * Rejects unauthenticated requests except public paths:
- * auth register/login/partner-login/OTP/refresh, catalog browsing GETs,
+ * auth register/login/partner-login/OTP/refresh, catalog browsing GETs
+ * (but never GET /api/v1/catalog/admin/**, which needs a JWT),
  * the catalog AI chat POST (exact path only; it only reads the public
  * catalog), health checks and
  * the payment provider config GET (safe fields only: provider, enabled,
@@ -101,6 +102,14 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     }
 
     public static boolean isPublic(HttpMethod method, String path) {
+        // Catalog admin GETs sit under the public catalog prefix but must
+        // require a JWT; other catalog GETs stay public. The trailing slash
+        // keeps lookalikes such as /api/v1/catalog/administrator public.
+        if (method == HttpMethod.GET
+                && (path.equals("/api/v1/catalog/admin")
+                    || path.startsWith("/api/v1/catalog/admin/"))) {
+            return false;
+        }
         if (method == HttpMethod.POST && PUBLIC_POST_PATHS.contains(path)) {
             return true;
         }
