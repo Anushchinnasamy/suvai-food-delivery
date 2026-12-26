@@ -13,6 +13,17 @@ import '../../styles/dashboards.css';
 
 export type DashboardKind = 'admin' | 'restaurant' | 'delivery';
 
+/** Partner roles see ONLY their own dashboard — never customer screens.
+ *  PLATFORM_ADMIN is the seeded first-admin role; ADMIN is issued
+ *  through Partner Accounts. Both are the admin dashboard. */
+export const isAdminRole = (role?: string | null) => role === 'ADMIN' || role === 'PLATFORM_ADMIN';
+export function dashboardKindForRole(role?: string | null): DashboardKind | null {
+  if (isAdminRole(role)) return 'admin';
+  if (role === 'RESTAURANT') return 'restaurant';
+  if (role === 'DELIVERY') return 'delivery';
+  return null;
+}
+
 export const money = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 export const isToday = (iso: string) => {
   const d = new Date(iso); const now = new Date();
@@ -95,7 +106,7 @@ const TABS: { kind: DashboardKind; label: string }[] = [
   { kind: 'delivery', label: 'Delivery' },
 ];
 
-export function DashboardShell({ kind, title, script, subtitle, user, requiredRole, onBack, onSwitch, onLogin, children }: {
+export function DashboardShell({ kind, title, script, subtitle, user, requiredRole, onBack, onSwitch, onLogin, onLogout, sections, children }: {
   kind: DashboardKind;
   title: string;
   script: string;
@@ -106,21 +117,60 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
   onBack: () => void;
   onSwitch: (kind: DashboardKind) => void;
   onLogin: () => void;
+  onLogout?: () => void;
+  /** In-dashboard section anchors (admin shell navigation). */
+  sections?: { id: string; label: string }[];
   children: ReactNode;
 }) {
-  const roleOk = !!user && (user.role === requiredRole || user.role === 'ADMIN');
+  const roleOk = !!user && dashboardKindForRole(user.role) === kind;
+  // Signed-in partner on their own dashboard: isolated shell only —
+  // no Back into customer screens, no switching to other dashboards.
+  const isolated = roleOk;
+  const shellName = kind === 'admin' ? 'Suvai Admin' : kind === 'restaurant' ? 'Suvai Restaurant' : 'Suvai Delivery';
   return (
     <div className="suvai-dash min-h-dvh w-full bg-suvai-cream text-suvai-ink">
-      <div className="mx-auto w-full max-w-7xl px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-14">
-        <button onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-full border border-suvai-border bg-suvai-surface px-3.5 py-1.5 font-display text-sm font-bold shadow-card transition active:scale-95">
-          <span aria-hidden>←</span> Back
-        </button>
+      <div className={`mx-auto w-full max-w-7xl px-4 pt-5 sm:px-6 lg:px-8 ${isolated ? 'pb-14' : 'pb-28 lg:pb-14'}`}>
+        {isolated ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="flex items-center gap-2.5 font-display text-lg font-extrabold">
+              <img src="/suvai-icon.webp" alt="" width={36} height={36}
+                className="h-9 w-9 rounded-xl object-cover ring-1 ring-suvai-gold/60" />
+              {shellName}
+            </p>
+            <div className="flex items-center gap-3">
+              <span className="hidden text-sm text-suvai-muted sm:block">
+                {user?.name}{user?.username ? ` · @${user.username}` : ''}
+              </span>
+              {onLogout && (
+                <button onClick={onLogout}
+                  className="rounded-full border border-suvai-border bg-suvai-surface px-4 py-2 font-display text-sm font-bold shadow-card transition active:scale-95">
+                  Logout
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <button onClick={onBack}
+            className="inline-flex items-center gap-1.5 rounded-full border border-suvai-border bg-suvai-surface px-3.5 py-1.5 font-display text-sm font-bold shadow-card transition active:scale-95">
+            <span aria-hidden>←</span> Back
+          </button>
+        )}
 
         <header className="suvai-dash-hero mt-4 overflow-hidden rounded-card p-5 text-[#FFF3E2] shadow-card sm:p-7">
           <p className="font-script text-xl text-[#EBCB8B] sm:text-2xl">{script}</p>
           <h1 className="mt-1 font-display text-3xl font-extrabold sm:text-4xl">{title}</h1>
           <p className="mt-1.5 max-w-2xl text-sm text-[#FFF3E2]/85 sm:text-base">{subtitle}</p>
+          {isolated && sections && sections.length > 0 ? (
+            <nav aria-label={`${shellName} sections`} className="mt-5 flex flex-wrap gap-2">
+              {sections.map((s) => (
+                <button key={s.id}
+                  onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  className="rounded-full bg-white/10 px-4 py-2 font-display text-sm font-bold text-[#FFF3E2] transition hover:bg-white/20 active:scale-95">
+                  {s.label}
+                </button>
+              ))}
+            </nav>
+          ) : !isolated && (
           <nav aria-label="Dashboards" className="mt-5 flex flex-wrap gap-2">
             {TABS.map((t) => (
               <button key={t.kind} onClick={() => onSwitch(t.kind)} aria-current={t.kind === kind ? 'page' : undefined}
@@ -130,6 +180,7 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
               </button>
             ))}
           </nav>
+          )}
         </header>
 
         {!user && (
@@ -180,9 +231,9 @@ export function StatCard({ value, label, sub, bg }: { value: string; label: stri
   );
 }
 
-export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+export function Section({ title, action, id, children }: { title: string; action?: ReactNode; id?: string; children: ReactNode }) {
   return (
-    <section className="rounded-card border border-suvai-border bg-suvai-surface p-4 shadow-card sm:p-5">
+    <section id={id} className="scroll-mt-5 rounded-card border border-suvai-border bg-suvai-surface p-4 shadow-card sm:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-lg font-extrabold">{title}</h2>
         {action}
