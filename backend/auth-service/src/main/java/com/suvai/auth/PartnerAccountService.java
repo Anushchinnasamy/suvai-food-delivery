@@ -2,6 +2,7 @@ package com.suvai.auth;
 
 import com.suvai.common.error.ApiException;
 import com.suvai.common.security.Role;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -37,12 +38,18 @@ public class PartnerAccountService {
                                  Long restaurantId, String riderId, boolean enabled,
                                  boolean mustChangePassword, Instant tempPasswordExpiresAt,
                                  Instant createdAt, Instant lastLoginAt,
-                                 String email, String mobile) {
+                                 String email, String mobile,
+                                 boolean deliveryProfileCreated) {
         static PartnerAccount of(UserAccount u) {
+            return of(u, false);
+        }
+
+        static PartnerAccount of(UserAccount u, boolean deliveryProfileCreated) {
             return new PartnerAccount(u.getId(), u.getName(), u.getUsername(),
                     u.getRole().name(), u.getPartnerRestaurantId(), u.getRiderId(),
                     u.isEnabled(), u.isMustChangePassword(), u.getTempPasswordExpiresAt(),
-                    u.getCreatedAt(), u.getLastLoginAt(), u.getEmail(), u.getMobile());
+                    u.getCreatedAt(), u.getLastLoginAt(), u.getEmail(), u.getMobile(),
+                    deliveryProfileCreated);
         }
     }
 
@@ -55,17 +62,37 @@ public class PartnerAccountService {
     private final UserRepository users;
     private final RefreshTokenRepository refreshTokens;
     private final JwtService jwt;
+    private final OrderClient orderClient;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final long refreshTokenDays;
 
+    @Autowired
     public PartnerAccountService(UserRepository users,
                                  RefreshTokenRepository refreshTokens, JwtService jwt,
+                                 OrderClient orderClient,
                                  @Value("${suvai.auth.jwt.refresh-token-days:30}")
                                  long refreshTokenDays) {
         this.users = users;
         this.refreshTokens = refreshTokens;
         this.jwt = jwt;
+        this.orderClient = orderClient;
         this.refreshTokenDays = refreshTokenDays;
+    }
+
+    /** Test constructor: delivery auto-create returns a stub profile. */
+    PartnerAccountService(UserRepository users, RefreshTokenRepository refreshTokens,
+                          JwtService jwt, long refreshTokenDays) {
+        this(users, refreshTokens, jwt,
+                new OrderClient("http://localhost:8084", "") {
+                    @Override
+                    DeliveryProfile ensureDeliveryProfile(Long userId, String name,
+                                                          String phone, String area,
+                                                          String vehicle, String riderId) {
+                        long id = riderId == null ? 9000L + userId : Long.parseLong(riderId);
+                        return new DeliveryProfile(id, name, phone, area, vehicle,
+                                riderId == null);
+                    }
+                }, refreshTokenDays);
     }
 
     // ------------------------------------------------------------------
@@ -162,6 +189,23 @@ public class PartnerAccountService {
                                         String role, String temporaryPassword,
                                         Long restaurantId, String riderId,
                                         String email, String mobile) {
+        return createPartner(callerId, name, username, role, temporaryPassword,
+                restaurantId, riderId, email, mobile, null, null, null);
+    }
+
+    /**
+     * DELIVERY without a selected riderId auto-creates the rider profile
+     * in order-service (phone/area/vehicle optional, sensible defaults
+     * there) and links it; a selected numeric riderId is validated and
+     * linked on the order side too. RESTAURANT linking is unchanged.
+     */
+    @Transactional
+    public PartnerAccount createPartner(Long callerId, String name, String username,
+                                        String role, String temporaryPassword,
+                                        Long restaurantId, String riderId,
+                                        String email, String mobile,
+                                        String deliveryPhone, String deliveryArea,
+                                        String deliveryVehicle) {
         requireAdmin(callerId);
         String trimmedName = name == null ? "" : name.trim();
         if (trimmedName.isBlank() || trimmedName.length() > 120) {
@@ -183,9 +227,9 @@ public class PartnerAccountService {
             }
             linkedRestaurantId = restaurantId;
         }
-        if (partnerRole == Role.DELIVERY) {
-            if (riderId == null || riderId.isBlank() || riderId.trim().length() > 64) {
-                throw ApiException.validation("Rider is required for delivery accounts",
+        if (partnerRole == Role.DELIVERY && riderId != null && !riderId.isBlank()) {
+            if (riderId.trim().length() > 64) {
+                throw ApiException.validation("Rider id is too long",
                         Map.of("riderId", "Enter the rider id this account belongs to"));
             }
             linkedRiderId = riderId.trim();
@@ -197,8 +241,69 @@ public class PartnerAccountService {
                 passwordEncoder.encode(temporaryPassword), partnerRole,
                 linkedRestaurantId, linkedRiderId, generateReferralCode(trimmedName),
                 tempPasswordExpiry());
+        users.saveAndFlush(user);
+        boolean profileCreated = false;
+        if (partnerRole == Role.DELIVERY) {
+            profileCreated = ensureDeliveryLink(user, deliveryPhone, deliveryArea,
+                    deliveryVehicle);
+        }
+        return PartnerAccount.of(user, profileCreated);
+    }
+
+    /**
+     * Link a DELIVERY account to its order-service rider profile,
+     * auto-creating the profile when none is selected. A selected
+     * numeric riderId is validated/linked in order-service; a legacy
+     * non-numeric riderId is kept as-is. Returns true when a new profile
+     * was created. Shared with AdminUserService.
+     */
+    boolean ensureDeliveryLink(UserAccount user, String deliveryPhone,
+                               String deliveryArea, String deliveryVehicle) {
+        String selected = user.getRiderId();
+        if (selected != null && !selected.isBlank()
+                && !selected.trim().matches("[0-9]+")) {
+            return false; // legacy text rider id: nothing to ensure
+        }
+        String phone = deliveryPhone != null && !deliveryPhone.isBlank()
+                ? deliveryPhone.trim() : user.getMobile();
+        var profile = orderClient.ensureDeliveryProfile(user.getId(), user.getName(),
+                phone, deliveryArea, deliveryVehicle,
+                selected == null || selected.isBlank() ? null : selected.trim());
+        user.setRiderId(String.valueOf(profile.id()));
         users.save(user);
-        return PartnerAccount.of(user);
+        return profile.created();
+    }
+
+    /**
+     * Service-to-service backfill (order-service first delivery load):
+     * record the rider profile id on a DELIVERY account. Idempotent when
+     * already linked to the same profile; a different existing link is
+     * only replaced when {@code replaceStale} is set (order-service has
+     * verified the old id matches no profile). Row-locked, so concurrent
+     * first loads serialise. Caller must present the internal service
+     * key (checked in the controller).
+     */
+    @Transactional
+    public String linkRiderInternal(Long userId, String riderId, boolean replaceStale) {
+        if (riderId == null || !riderId.trim().matches("[0-9]+")) {
+            throw ApiException.validation("riderId is required",
+                    Map.of("riderId", "Enter the numeric rider profile id"));
+        }
+        UserAccount user = users.findByIdForUpdate(userId)
+                .orElseThrow(() -> ApiException.notFound("User", userId));
+        if (user.getRole() != Role.DELIVERY) {
+            throw ApiException.forbidden("Delivery access required");
+        }
+        String wanted = riderId.trim();
+        String current = user.getRiderId();
+        if (current == null || current.isBlank() || current.trim().equals(wanted)
+                || replaceStale) {
+            user.setRiderId(wanted);
+            users.save(user);
+            return wanted;
+        }
+        throw ApiException.conflict(
+                "This account is already linked to another delivery profile");
     }
 
     @Transactional
