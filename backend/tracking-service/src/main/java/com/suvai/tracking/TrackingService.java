@@ -19,13 +19,13 @@ import java.util.*;
  */
 @Service
 public class TrackingService {
-    public static final List<String> FLOW=List.of("PLACED","ACCEPTED","PREPARING","PARTNER_ASSIGNED",
+    public static final List<String> FLOW=List.of("PLACED","ACCEPTED","PREPARING","WAITING_PARTNER_ASSIGNMENT","PARTNER_ASSIGNED",
         "PICKED_UP","ON_THE_WAY","NEARBY","DELIVERED");
     public static final List<String> LABELS=List.of("Order placed","Restaurant accepted",
-        "Food being prepared","Delivery partner assigned","Picked up from restaurant",
+        "Food being prepared","Waiting for partner assignment","Delivery partner assigned","Picked up from restaurant",
         "On the way","Nearby","Delivered");
-    private static final int[] ETA_BY_STEP={35,32,25,18,14,10,4,0};
-    private static final double[] DIST_FRACTION={1.0,1.0,0.95,0.85,0.7,0.45,0.15,0.0};
+    private static final int[] ETA_BY_STEP={35,32,25,20,18,14,10,4,0};
+    private static final double[] DIST_FRACTION={1.0,1.0,0.95,0.9,0.85,0.7,0.45,0.15,0.0};
     private record Partner(String name,double rating,int trips,String vehicle,String phone) {}
     private static final List<Partner> PARTNERS=List.of(
         new Partner("Karthik Raja",4.9,2841,"Honda Activa · TN 14 AB 4521","+91 98400 11223"),
@@ -160,6 +160,7 @@ public class TrackingService {
             case "PLACED"->"Order placed — waiting for the restaurant";
             case "ACCEPTED"->"Restaurant accepted your order";
             case "PREPARING"->"Your food is being prepared";
+            case "WAITING_PARTNER_ASSIGNMENT"->"Waiting for partner assignment";
             case "PARTNER_ASSIGNED"->"Delivery partner assigned";
             case "PICKED_UP"->"Picked up from the restaurant";
             case "ON_THE_WAY"->"Your food is on the way";
