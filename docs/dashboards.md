@@ -46,3 +46,18 @@ which the order service enforces server-side.
   (`localStorage`) and labelled as such.
 - Earnings are computed from orders visible to the account
   (restaurant: item subtotal; delivery: delivery fee + tip).
+
+## Partner dashboards (backend-connected)
+
+Restaurant and Delivery dashboards are role-isolated and fully
+backend-connected (no localStorage/mock data). Ownership is enforced
+server-side from the auth account link (`restaurantId` / `riderId`),
+resolved via the auth internal user view.
+
+| Dashboard | APIs |
+| --- | --- |
+| Restaurant | `GET/PUT /api/v1/catalog/partner/restaurant`, `GET/POST /api/v1/catalog/partner/dishes`, `PUT/DELETE /api/v1/catalog/partner/dishes/{id}`, `GET /api/v1/orders/partner/restaurant/orders`, `GET .../orders/{code}`, `POST .../orders/{code}/status` |
+| Delivery | `GET/PUT /api/v1/orders/partner/delivery/profile`, `POST /api/v1/orders/partner/delivery/online`, `GET /api/v1/orders/partner/delivery/orders`, `GET .../orders/{code}`, `POST .../accept`, `POST .../status`, `POST .../deliver {otp}` (OTP verified server-side against tracking-service) |
+
+Charts (revenue/earnings trend, status donut, top dishes, workload)
+are computed from the real partner order lists returned by these APIs.
