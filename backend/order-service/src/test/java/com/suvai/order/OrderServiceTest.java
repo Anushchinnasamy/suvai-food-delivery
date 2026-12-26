@@ -29,7 +29,11 @@ class OrderServiceTest {
         when(events.findByOrderIdOrderByCreatedAtAsc(any())).thenReturn(List.of());
         partners=mock(DeliveryPartnerRepository.class);
         when(partners.findAll()).thenReturn(List.of());
+        lenient().when(partners.findFirstByLinkedUserIdOrderByIdAsc(any()))
+            .thenReturn(Optional.empty());
         when(partners.save(any())).thenAnswer(i->{DeliveryPartner p=i.getArgument(0);
+            if(p.id==null)p.id=nextPartnerId++; return p;});
+        lenient().when(partners.saveAndFlush(any())).thenAnswer(i->{DeliveryPartner p=i.getArgument(0);
             if(p.id==null)p.id=nextPartnerId++; return p;});
         when(orders.findAll()).thenReturn(List.of());
         when(orders.findByStatusIn(anyList())).thenReturn(List.of());
@@ -632,13 +636,21 @@ class OrderServiceTest {
         svc.updateDeliveryProfile(61L,new OrderService.DeliveryProfileRequest(
             "Priya Nair","9840044556","Adyar","TVS Jupiter"));
         assertEquals(61L,byRiderId.linkedUserId);
-        // no matching profile is an honest 404 (incl. non-numeric riderId)
+        // no matching profile auto-creates + links on first load
+        // (legacy non-numeric and stale numeric riderIds alike)
         deliveryAccount(62L,"RIDER-9");
-        assertEquals(404,assertThrows(ApiException.class,
-            ()->svc.deliveryProfile(62L)).httpStatus());
+        var autoCreated=svc.deliveryProfile(62L);
+        assertEquals("Rider",autoCreated.name());
+        assertEquals("9000000001",autoCreated.phone());
+        assertEquals("Chennai",autoCreated.area());
+        assertEquals("Bike",autoCreated.vehicle());
+        assertEquals(62L,autoCreated.linkedUserId());
+        verify(authClient).linkRider(62L,autoCreated.id(),true);
         deliveryAccount(63L,"99");
-        assertEquals(404,assertThrows(ApiException.class,
-            ()->svc.deliveryProfile(63L)).httpStatus());
+        when(partners.findById(99L)).thenReturn(Optional.empty());
+        var staleReplaced=svc.deliveryProfile(63L);
+        assertEquals(63L,staleReplaced.linkedUserId());
+        verify(authClient).linkRider(63L,staleReplaced.id(),true);
         // riderId pointing at a row linked to someone else is 403
         DeliveryPartner someoneElses=partner(7L,"Deepak",true,true);
         someoneElses.linkedUserId=999L;
@@ -817,4 +829,42 @@ class OrderServiceTest {
             controller.deliveryProfile("60","DELIVERY",null).data().name());
     }
 
+    @Test void ensureDeliveryProfileAutoCreateIdempotentAndSelectedLink(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        var created=svc.ensureDeliveryProfile(new OrderService.EnsureDeliveryProfileRequest(
+            70L,"New Rider",null,null,null,null));
+        assertTrue(created.created());
+        assertEquals("New Rider",created.name());
+        assertEquals("Not provided",created.phone());
+        assertEquals("Chennai",created.area());
+        assertEquals("Bike",created.vehicle());
+        // Idempotent: existing linked profile returns as-is.
+        DeliveryPartner existing=partner(8L,"Existing",false,true);
+        existing.linkedUserId=71L;
+        when(partners.findFirstByLinkedUserIdOrderByIdAsc(71L))
+            .thenReturn(Optional.of(existing));
+        var again=svc.ensureDeliveryProfile(new OrderService.EnsureDeliveryProfileRequest(
+            71L,"Other Name","9000000009","Adyar",null,null));
+        assertFalse(again.created()); assertEquals(8L,again.id());
+        // Selected profile links; someone else's profile conflicts.
+        DeliveryPartner selected=partner(9L,"Selected",true,true);
+        when(partners.findById(9L)).thenReturn(Optional.of(selected));
+        var linked=svc.ensureDeliveryProfile(new OrderService.EnsureDeliveryProfileRequest(
+            72L,"Sel Rider",null,null,null,"9"));
+        assertFalse(linked.created()); assertEquals(72L,selected.linkedUserId);
+        DeliveryPartner taken=partner(10L,"Taken",true,true); taken.linkedUserId=999L;
+        when(partners.findById(10L)).thenReturn(Optional.of(taken));
+        assertEquals(409,assertThrows(ApiException.class,
+            ()->svc.ensureDeliveryProfile(new OrderService.EnsureDeliveryProfileRequest(
+                73L,"Late Rider",null,null,null,"10"))).httpStatus());
+        // Internal endpoint requires the service key.
+        var controller=new OrderController(svc);
+        var req=new OrderService.EnsureDeliveryProfileRequest(74L,"Key Rider",null,null,null,null);
+        assertEquals(401,assertThrows(ApiException.class,
+            ()->controller.ensureDeliveryProfile(null,req,null)).httpStatus());
+        assertEquals(401,assertThrows(ApiException.class,
+            ()->controller.ensureDeliveryProfile("wrong",req,null)).httpStatus());
+        assertNotNull(controller.ensureDeliveryProfile("test-internal-key",req,null).data());
+    }
 }
