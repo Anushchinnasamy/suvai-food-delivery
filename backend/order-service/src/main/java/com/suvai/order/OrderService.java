@@ -99,7 +99,7 @@ public class OrderService {
     private final GroupClient groupClient; private final TrackingClient trackingClient;
     private final boolean progressionEnabled;
     private final long acceptDelaySeconds,preparingDelaySeconds,readyDelaySeconds,
-        pickupDelaySeconds,onTheWayDelaySeconds,nearbyDelaySeconds,deliveredDelaySeconds;
+        pickupDelaySeconds,onTheWayDelaySeconds,nearbyDelaySeconds;
     public OrderService(OrderRepository orders,CouponRepository coupons,OrderStatusEventRepository events,
         DeliveryPartnerRepository partners,
         CartClient cartClient,PaymentClient paymentClient,WalletClient walletClient,
@@ -112,8 +112,7 @@ public class OrderService {
         @Value("${suvai.order.ready-delay-seconds:180}") long readyDelaySeconds,
         @Value("${suvai.order.pickup-delay-seconds:120}") long pickupDelaySeconds,
         @Value("${suvai.order.on-the-way-delay-seconds:60}") long onTheWayDelaySeconds,
-        @Value("${suvai.order.nearby-delay-seconds:60}") long nearbyDelaySeconds,
-        @Value("${suvai.order.delivered-delay-seconds:60}") long deliveredDelaySeconds){
+        @Value("${suvai.order.nearby-delay-seconds:60}") long nearbyDelaySeconds){
         this.orders=orders;this.coupons=coupons;this.events=events;this.partners=partners;
         this.cartClient=cartClient;
         this.paymentClient=paymentClient;this.walletClient=walletClient;
@@ -124,7 +123,6 @@ public class OrderService {
         this.acceptDelaySeconds=acceptDelaySeconds;this.preparingDelaySeconds=preparingDelaySeconds;
         this.readyDelaySeconds=readyDelaySeconds;this.pickupDelaySeconds=pickupDelaySeconds;
         this.onTheWayDelaySeconds=onTheWayDelaySeconds;this.nearbyDelaySeconds=nearbyDelaySeconds;
-        this.deliveredDelaySeconds=deliveredDelaySeconds;
     }
     // ---- coupons ----
     public CouponView evaluate(Coupon c,int subtotal,int deliveryFee){
@@ -290,8 +288,21 @@ public class OrderService {
      * CANCELLED goes through the refund path instead of a bare status flip.
      */
     private OrderView transitionOrder(Order o,String to,String note){
+        return transitionOrder(o,to,note,false);
+    }
+    /**
+     * DELIVERED is reserved for the assigned delivery partner confirming
+     * with the customer OTP (deliveryDeliver below): customer advance,
+     * admin, restaurant and the background scheduler can never mark an
+     * order delivered, so COD collection only happens on that path.
+     */
+    private OrderView transitionOrder(Order o,String to,String note,
+                                      boolean partnerDelivery){
         if(to==null||!isLegal(o.status,to))
             throw ApiException.conflict("Cannot move order from "+o.status+" to "+to);
+        if(to.equals("DELIVERED")&&!partnerDelivery)
+            throw ApiException.forbidden("Only the assigned delivery partner"
+                +" can mark this order delivered (OTP confirmation)");
         if(to.equals("CANCELLED")) return cancelOrder(o,note==null?"Cancelled":note);
         if(to.equals("PARTNER_ASSIGNED")&&o.assignedPartner==null)
             throw ApiException.conflict("Assign a delivery partner before moving to PARTNER_ASSIGNED");
@@ -326,12 +337,14 @@ public class OrderService {
      * Server-side lifecycle progression. Runs whether or not any browser
      * is open: PLACED -> ACCEPTED -> PREPARING ->
      * WAITING_PARTNER_ASSIGNMENT, where it stops until an admin assigns
-     * a partner. After assignment it completes PARTNER_ASSIGNED ->
-     * PICKED_UP -> ON_THE_WAY -> NEARBY -> DELIVERED in the background.
-     * Each phase is due a configurable delay after the order entered it
-     * (updatedAt); overdue orders catch up through every due phase in
-     * one poll, so downtime/sleep does not stall delivery. Rows are
-     * locked for the poll, making concurrent schedulers idempotent.
+     * a partner. After assignment it advances PARTNER_ASSIGNED ->
+     * PICKED_UP -> ON_THE_WAY -> NEARBY in the background, then stops:
+     * only the assigned delivery partner can mark DELIVERED, by
+     * confirming the customer's OTP. Each phase is due a configurable
+     * delay after the order entered it (updatedAt); overdue orders
+     * catch up through every due phase in one poll, so downtime/sleep
+     * does not stall the order. Rows are locked for the poll, making
+     * concurrent schedulers idempotent.
      */
     @Scheduled(fixedDelayString="${suvai.order.progression-poll-seconds:15}000")
     @Transactional
@@ -350,14 +363,9 @@ public class OrderService {
                 due=o.scheduledAt;
             if(due.isAfter(now)) return;
             String from=o.status; o.status=next; o.updatedAt=due;
-            if(next.equals("DELIVERED")&&o.paymentStatus.equals("COD_PENDING"))
-                o.paymentStatus="COD_COLLECTED";
-            if(next.equals("DELIVERED")) countTrip(o);
             orders.save(o);
             events.save(new OrderStatusEvent(o,from,next,"Automatic progression"));
             notifyStatus(o);
-            if(next.equals("DELIVERED"))
-                profileClient.orderDelivered(o.userId,o.orderCode,o.total);
         }
     }
     private String nextAutomaticStatus(Order o){
@@ -372,7 +380,7 @@ public class OrderService {
                 ?"WAITING_PARTNER_ASSIGNMENT":"PICKED_UP";
             case "PICKED_UP"->"ON_THE_WAY";
             case "ON_THE_WAY"->"NEARBY";
-            case "NEARBY"->"DELIVERED";
+            case "NEARBY"->null; // partner confirms delivery with the OTP
             default->null;
         };
     }
@@ -384,7 +392,6 @@ public class OrderService {
             case "PARTNER_ASSIGNED"->pickupDelaySeconds;
             case "PICKED_UP"->onTheWayDelaySeconds;
             case "ON_THE_WAY"->nearbyDelaySeconds;
-            case "NEARBY"->deliveredDelaySeconds;
             default->0;
         });
     }
@@ -1019,7 +1026,7 @@ public class OrderService {
         if(!matches)
             throw new ApiException(ErrorCode.UNPROCESSABLE,
                 "Incorrect delivery OTP. Ask the customer for the code shown in tracking.");
-        return transitionOrder(o,"DELIVERED","Delivered (OTP verified)");
+        return transitionOrder(o,"DELIVERED","Delivered (OTP verified)",true);
     }
     private static String requireToStatus(StatusRequest req){
         String to=req==null||isBlank(req.toStatus())?null
