@@ -4,7 +4,7 @@
  * gold / terracotta, Fraunces headings), existing API client and
  * order types. No existing screen or style is modified.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiClientError, type UserView } from '../../api/client';
 import {
   statusLabel, type AreaView, type OrderView, type PageResponse, type RestaurantView,
@@ -353,12 +353,30 @@ export function ActionButton({ children, onClick, busy, tone = 'primary' }: {
   );
 }
 
-export function Notice({ text }: { text: string | null }) {
+export function Notice({ text, onClose, timeoutMs = 3500 }: {
+  text: string | null;
+  onClose?: () => void;
+  timeoutMs?: number;
+}) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!text || !closeRef.current) return undefined;
+    const timer = window.setTimeout(() => closeRef.current?.(), timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [text, timeoutMs]);
+
   if (!text) return null;
   return (
-    <p role="status" className="rounded-card border border-suvai-gold/50 bg-suvai-surface px-4 py-3 text-sm font-semibold shadow-card">
-      {text}
-    </p>
+    <div role="status" className="flex items-start gap-3 rounded-card border border-suvai-gold/50 bg-suvai-surface px-4 py-3 text-sm font-semibold shadow-card">
+      <p className="min-w-0 flex-1">{text}</p>
+      {onClose && (
+        <button type="button" onClick={onClose} aria-label="Dismiss notification"
+          className="-mr-1 shrink-0 rounded-full px-2 py-0.5 text-base leading-none text-suvai-muted transition hover:bg-suvai-cream hover:text-suvai-ink active:scale-95">
+          ×
+        </button>
+      )}
+    </div>
   );
 }
 
