@@ -14,6 +14,9 @@ class OrderServiceTest {
     private DeliveryPartnerRepository partners;
     private NotificationClient notifications;
     private ProfileClient profile;
+    private AuthClient authClient;
+    private CatalogClient catalogClient;
+    private GroupClient groupClient;
     private long nextPartnerId=100;
     private OrderService svc(OrderRepository orders,CouponRepository coupons,CartClient cart,
                              PaymentClient pay,WalletClient wallet){
@@ -32,8 +35,11 @@ class OrderServiceTest {
         // orders.save is stubbed per test (placement tests need store semantics)
         notifications=mock(NotificationClient.class);
         profile=mock(ProfileClient.class);
+        authClient=mock(AuthClient.class);
+        catalogClient=mock(CatalogClient.class);
+        groupClient=mock(GroupClient.class);
         return new OrderService(orders,coupons,events,partners,cart,pay,wallet,
-            notifications,profile,progression,25);
+            notifications,profile,authClient,catalogClient,groupClient,progression,25);
     }
     private OrderService adminSvc(OrderRepository orders){
         return svc(orders,mock(CouponRepository.class),mock(CartClient.class),
@@ -413,6 +419,48 @@ class OrderServiceTest {
         assertEquals("PICKED_UP",partnerAssigned.status);
         assertEquals("ACCEPTED",placed.status);
     }
+    @Test void adminOrderDetailEnrichesCustomerRestaurantAndGroup(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        Order o=order("SUV9","PREPARING");
+        o.flat="Flat 4B"; o.street="OMR"; o.landmark="Near station"; o.city="Chennai";
+        o.pinCode="600097"; o.addressLabel="Home"; o.instructions="Less spicy";
+        o.couponCode="SUVAI50"; o.itemSubtotal=299; o.couponDiscount=50;
+        o.deliveryFee=0; o.gst=15; o.platformFee=5; o.tip=30; o.total=299;
+        OrderItem item=new OrderItem(); item.dishId=101L; item.dishName="Chicken Biryani";
+        item.unitPrice=299; item.quantity=1; item.lineTotal=299; item.addons="";
+        o.items.add(item);
+        DeliveryPartner rider=partner(1L,"Karthik",true,true);
+        o.assignedPartner=rider; o.assignedAt=Instant.now();
+        when(orders.findByOrderCode("SUV9")).thenReturn(Optional.of(o));
+        when(authClient.user(7L)).thenReturn(
+            new AuthClient.User(7L,"Anush C","anush@example.com","9876543210"));
+        when(catalogClient.restaurant(3L)).thenReturn(new CatalogClient.Restaurant(
+            3L,"Biryani House","Thoraipakkam","Biryani",new java.math.BigDecimal("4.6"),
+            1200,"25-35 mins",600,false,true));
+        when(groupClient.byOrderCode("SUV9")).thenReturn(new GroupClient.Group(
+            "ABC234",7L,"Anush","ORDERED",Instant.now(),2,1,299,0,299,
+            new GroupClient.Split(List.of(new GroupClient.MemberSplit(
+                7L,"Anush",true,1,299,new java.math.BigDecimal("149.50")))),
+            "SUV9",Instant.now()));
+        var detail=svc.adminOrderDetail("SUV9");
+        assertEquals("SUV9",detail.order().orderCode());
+        assertEquals("anush@example.com",detail.customer().email());
+        assertEquals("Near station",detail.address().landmark());
+        assertEquals("Thoraipakkam",detail.restaurant().area());
+        assertEquals("ABC234",detail.group().code());
+        assertEquals(1,detail.group().members().size());
+        assertEquals(299,detail.codCollectAmount()); // COD still pending
+        assertEquals("Karthik",detail.order().deliveryPartner().name());
+        // Solo order + enrichment services down: detail still returns.
+        when(groupClient.byOrderCode("SUV9")).thenReturn(null);
+        when(authClient.user(7L)).thenReturn(null);
+        when(catalogClient.restaurant(3L)).thenReturn(null);
+        var solo=svc.adminOrderDetail("SUV9");
+        assertNull(solo.group()); assertNull(solo.customer().email());
+        assertEquals("Biryani House",solo.restaurant().name());
+        assertNull(solo.restaurant().area());
+    }
     @Test void adminEndpointsRequireAdminRole(){
         OrderService service=mock(OrderService.class);
         when(service.adminStats()).thenReturn(new OrderService.AdminStats(
@@ -426,5 +474,8 @@ class OrderServiceTest {
         assertThrows(ApiException.class,
             ()->controller.adminDeliveryPartners("DELIVERY",null,null));
         verify(service,never()).listDeliveryPartners(any());
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->controller.adminOrderDetail("CUSTOMER","SUV9",null)).httpStatus());
+        verify(service,never()).adminOrderDetail(any());
     }
 }
