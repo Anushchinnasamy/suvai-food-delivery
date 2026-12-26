@@ -1,15 +1,58 @@
 package com.suvai.order;
 import com.suvai.common.error.ApiException;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class OrderServiceTest {
+    private OrderStatusEventRepository events;
+    private DeliveryPartnerRepository partners;
+    private NotificationClient notifications;
+    private ProfileClient profile;
+    private long nextPartnerId=100;
     private OrderService svc(OrderRepository orders,CouponRepository coupons,CartClient cart,
                              PaymentClient pay,WalletClient wallet){
-        OrderStatusEventRepository ev=mock(OrderStatusEventRepository.class);
-        when(ev.findByOrderIdOrderByCreatedAtAsc(any())).thenReturn(List.of());
-        return new OrderService(orders,coupons,ev,cart,pay,wallet,mock(NotificationClient.class),mock(ProfileClient.class),false,25);
+        return svc(orders,coupons,cart,pay,wallet,false);
+    }
+    private OrderService svc(OrderRepository orders,CouponRepository coupons,CartClient cart,
+                             PaymentClient pay,WalletClient wallet,boolean progression){
+        events=mock(OrderStatusEventRepository.class);
+        when(events.findByOrderIdOrderByCreatedAtAsc(any())).thenReturn(List.of());
+        partners=mock(DeliveryPartnerRepository.class);
+        when(partners.findAll()).thenReturn(List.of());
+        when(partners.save(any())).thenAnswer(i->{DeliveryPartner p=i.getArgument(0);
+            if(p.id==null)p.id=nextPartnerId++; return p;});
+        when(orders.findAll()).thenReturn(List.of());
+        when(orders.findByStatusIn(anyList())).thenReturn(List.of());
+        // orders.save is stubbed per test (placement tests need store semantics)
+        notifications=mock(NotificationClient.class);
+        profile=mock(ProfileClient.class);
+        return new OrderService(orders,coupons,events,partners,cart,pay,wallet,
+            notifications,profile,progression,25);
+    }
+    private OrderService adminSvc(OrderRepository orders){
+        return svc(orders,mock(CouponRepository.class),mock(CartClient.class),
+            mock(PaymentClient.class),mock(WalletClient.class));
+    }
+    private Order order(String code,String status){
+        Order o=new Order(); o.id=1L; o.orderCode=code; o.userId=7L; o.restaurantId=3L;
+        o.restaurantName="Biryani House"; o.status=status; o.paymentMethod="COD";
+        o.paymentStatus="COD_PENDING"; o.idempotencyKey="k-"+code;
+        o.receiverName="Anush"; o.receiverPhone="9876543210"; o.total=300;
+        o.createdAt=Instant.now(); o.updatedAt=Instant.now();
+        return o;
+    }
+    private DeliveryPartner partner(long id,String name,boolean online,boolean active){
+        DeliveryPartner p=new DeliveryPartner(); p.id=id; p.name=name;
+        p.phone="9840011223"; p.area="Adyar"; p.vehicle="Honda Activa";
+        p.online=online; p.active=active; p.rating=4.8; p.trips=120;
+        p.createdAt=Instant.now(); p.updatedAt=Instant.now();
+        return p;
     }
     private CartClient.Cart sampleCart(){
         return new CartClient.Cart(1L,7L,3L,"Suvai Biryani House",
@@ -81,5 +124,307 @@ class OrderServiceTest {
         var v=svc.placeOrder(7L,"cod-1",req("COD",null));
         assertEquals("COD_PENDING",v.paymentStatus());
         verifyNoInteractions(pay);
+    }
+    @Test void deliveryPartnerCrudValidationAndDeactivate(){
+        var svc=adminSvc(mock(OrderRepository.class));
+        List<DeliveryPartner> store=new ArrayList<>();
+        when(partners.findAll()).thenAnswer(i->new ArrayList<>(store));
+        when(partners.findById(anyLong())).thenAnswer(i->store.stream()
+            .filter(p->p.id.equals(i.getArgument(0))).findFirst());
+        when(partners.save(any())).thenAnswer(i->{DeliveryPartner p=i.getArgument(0);
+            if(p.id==null)p.id=nextPartnerId++;
+            if(!store.contains(p))store.add(p); return p;});
+        var created=svc.createDeliveryPartner(new OrderService.DeliveryPartnerRequest(
+            " Karthik ","9840011223","Adyar","Honda Activa",true,null,55L,4.9,10));
+        assertEquals("Karthik",created.name()); assertTrue(created.active());
+        assertTrue(created.online()); assertEquals(55L,created.linkedUserId());
+        assertEquals(0,created.activeOrderCount());
+        // activeOrderCount counts in-flight orders assigned to the partner
+        Order active=order("SUV1","ON_THE_WAY"); active.assignedPartner=store.get(0);
+        OrderRepository orders2=mock(OrderRepository.class);
+        var svc2=adminSvc(orders2); // fresh mocks; rewire the partner store
+        when(partners.findAll()).thenAnswer(i->new ArrayList<>(store));
+        when(orders2.findByStatusIn(anyList())).thenReturn(List.of(active));
+        assertEquals(1,svc2.listDeliveryPartners("karthik").get(0).activeOrderCount());
+        assertEquals(1,svc2.listDeliveryPartners("adyar").size());
+        assertTrue(svc2.listDeliveryPartners("velachery").isEmpty());
+        // validation: name/phone/area required, rating 0-5, trips >= 0
+        assertEquals(400,assertThrows(ApiException.class,()->svc.createDeliveryPartner(
+            new OrderService.DeliveryPartnerRequest(" ","9840011223","Adyar",null,
+                null,null,null,null,null))).httpStatus());
+        assertThrows(ApiException.class,()->svc.createDeliveryPartner(
+            new OrderService.DeliveryPartnerRequest("Karthik","","Adyar",null,
+                null,null,null,null,null)));
+        assertThrows(ApiException.class,()->svc.createDeliveryPartner(
+            new OrderService.DeliveryPartnerRequest("Karthik","9840011223"," ",null,
+                null,null,null,null,null)));
+        assertThrows(ApiException.class,()->svc.createDeliveryPartner(
+            new OrderService.DeliveryPartnerRequest("Karthik","9840011223","Adyar",null,
+                null,null,null,5.5,null)));
+        assertThrows(ApiException.class,()->svc.createDeliveryPartner(
+            new OrderService.DeliveryPartnerRequest("Karthik","9840011223","Adyar",null,
+                null,null,null,null,-1)));
+        // update: null online/active/rating/trips keep stored values
+        var updated=svc.updateDeliveryPartner(created.id(),
+            new OrderService.DeliveryPartnerRequest("Karthik Raja","9840011223",
+                "Thoraipakkam",null,null,null,null,null,null));
+        assertEquals("Thoraipakkam",updated.area()); assertNull(updated.vehicle());
+        assertTrue(updated.online()); assertEquals(4.9,updated.rating());
+        assertEquals(10,updated.trips()); assertNull(updated.linkedUserId());
+        // delete deactivates and takes the partner offline, row kept
+        var deleted=svc.deactivateDeliveryPartner(created.id());
+        assertFalse(deleted.active()); assertFalse(deleted.online());
+        assertEquals(1,store.size());
+        assertEquals(404,assertThrows(ApiException.class,()->svc.updateDeliveryPartner(999L,
+            new OrderService.DeliveryPartnerRequest("X","9840011223","Adyar",null,
+                null,null,null,null,null))).httpStatus());
+    }
+    @Test void adminOrdersSearchStatusAndStats(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        DeliveryPartner rider=partner(1L,"Karthik",true,true);
+        Order deliveredToday=order("SUV300","DELIVERED"); deliveredToday.total=500;
+        deliveredToday.assignedPartner=rider; deliveredToday.assignedAt=Instant.now();
+        deliveredToday.city="Chennai";
+        OrderItem vegItem=new OrderItem(); vegItem.veg=true; vegItem.quantity=2;
+        deliveredToday.items.add(vegItem);
+        Order preparing=order("SUV100","PREPARING"); preparing.total=200;
+        preparing.restaurantId=4L; preparing.restaurantName="Dosa Plaza";
+        preparing.receiverName="Priya"; preparing.receiverPhone="9000000001";
+        preparing.city="Chennai";
+        OrderItem nonVegItem=new OrderItem(); nonVegItem.veg=false; nonVegItem.quantity=3;
+        preparing.items.add(nonVegItem);
+        preparing.createdAt=deliveredToday.createdAt; // same IST day, any run time
+        Order onTheWay=order("SUV200","ON_THE_WAY"); onTheWay.assignedPartner=rider;
+        onTheWay.city="Chennai";
+        onTheWay.createdAt=Instant.now().minus(1,ChronoUnit.DAYS);
+        Order deliveredOld=order("SUV400","DELIVERED"); deliveredOld.total=700;
+        deliveredOld.createdAt=Instant.now().minus(2,ChronoUnit.DAYS);
+        deliveredOld.updatedAt=deliveredOld.createdAt; // city null -> Unknown
+        Order cancelled=order("SUV050","CANCELLED"); cancelled.total=999;
+        cancelled.restaurantId=5L; cancelled.restaurantName="Cancelled Place";
+        cancelled.city="Madurai";
+        OrderItem cancelledItem=new OrderItem(); cancelledItem.veg=true;
+        cancelledItem.quantity=10; cancelled.items.add(cancelledItem);
+        cancelled.createdAt=Instant.now().minus(3,ChronoUnit.DAYS);
+        when(orders.findAll()).thenReturn(List.of(cancelled,onTheWay,deliveredOld,
+            deliveredToday,preparing));
+        when(partners.findAll()).thenReturn(List.of(rider,
+            partner(2L,"Priya",false,true),partner(3L,"Deepak",true,false)));
+        var all=svc.adminOrders(null,null);
+        assertEquals(List.of("SUV300","SUV100","SUV200","SUV400","SUV050"),
+            all.stream().map(OrderService.OrderView::orderCode).toList()); // newest first
+        assertNotNull(all.get(0).deliveryPartner());
+        assertEquals("Karthik",all.get(0).deliveryPartner().name());
+        assertNotNull(all.get(0).assignedAt());
+        assertNull(all.get(1).deliveryPartner()); assertNull(all.get(1).assignedAt());
+        assertEquals(1,svc.adminOrders("priya",null).size());
+        assertEquals(1,svc.adminOrders("9000000001",null).size());
+        assertEquals(1,svc.adminOrders("dosa",null).size());
+        assertEquals(2,svc.adminOrders(null,"delivered").size());
+        assertEquals(1,svc.adminOrders("suv100","PREPARING").size());
+        assertTrue(svc.adminOrders("suv100","DELIVERED").isEmpty());
+        var stats=svc.adminStats();
+        assertEquals(5,stats.orders()); assertEquals(2,stats.ordersToday());
+        assertEquals(2,stats.activeOrders()); assertEquals(2,stats.deliveredOrders());
+        assertEquals(1,stats.cancelledOrders());
+        assertEquals(1200,stats.revenue()); // delivered only
+        assertEquals(500,stats.deliveredRevenueToday());
+        assertEquals(1,stats.unassignedActiveOrders());
+        assertEquals(2,stats.deliveryPartners()); // active only
+        assertEquals(1,stats.onlineDeliveryPartners());
+        // trend: last 14 IST days including today, zero-filled
+        assertEquals(14,stats.trend().size());
+        assertEquals(LocalDate.now(ZoneId.of("Asia/Kolkata")).toString(),
+            stats.trend().get(13).date());
+        assertEquals(0,stats.trend().get(0).orders());
+        assertEquals(0,stats.trend().get(0).revenue());
+        assertEquals(2,stats.trend().get(13).orders());
+        assertEquals(700,stats.trend().get(13).revenue()); // 500 + 200 placed
+        assertEquals(1,stats.trend().get(12).orders());
+        assertEquals(300,stats.trend().get(12).revenue());
+        assertEquals(700,stats.trend().get(11).revenue());
+        assertEquals(1,stats.trend().get(10).orders()); // cancelled counts as an order
+        assertEquals(0,stats.trend().get(10).revenue()); // but not as revenue
+        // ordersByStatus: every known status, zero-filled
+        assertEquals(10,stats.ordersByStatus().size());
+        Map<String,Long> byStatus=new HashMap<>();
+        stats.ordersByStatus().forEach(s->byStatus.put(s.status(),s.count()));
+        assertEquals(2L,byStatus.get("DELIVERED"));
+        assertEquals(1L,byStatus.get("PREPARING"));
+        assertEquals(1L,byStatus.get("ON_THE_WAY"));
+        assertEquals(1L,byStatus.get("CANCELLED"));
+        assertEquals(0L,byStatus.get("PLACED"));
+        // topRestaurants: placed orders only, cancelled restaurant excluded
+        assertEquals(2,stats.topRestaurants().size());
+        assertEquals(3L,stats.topRestaurants().get(0).restaurantId());
+        assertEquals("Biryani House",stats.topRestaurants().get(0).restaurantName());
+        assertEquals(3,stats.topRestaurants().get(0).orders());
+        assertEquals(1500,stats.topRestaurants().get(0).revenue());
+        assertEquals("Dosa Plaza",stats.topRestaurants().get(1).restaurantName());
+        // ordersByCity: orders have city, not area; blank city is Unknown
+        assertEquals(List.of("Chennai","Unknown"),
+            stats.ordersByCity().stream().map(OrderService.CityOrders::city).toList());
+        assertEquals(3,stats.ordersByCity().get(0).orders());
+        assertEquals(1,stats.ordersByCity().get(1).orders());
+        // partnerWorkload: active partners only, busiest first
+        assertEquals(2,stats.partnerWorkload().size());
+        assertEquals("Karthik",stats.partnerWorkload().get(0).name());
+        assertEquals(1,stats.partnerWorkload().get(0).activeOrders());
+        assertEquals(1,stats.partnerWorkload().get(0).deliveredOrders());
+        assertTrue(stats.partnerWorkload().get(0).online());
+        assertEquals("Priya",stats.partnerWorkload().get(1).name());
+        assertEquals(0,stats.partnerWorkload().get(1).activeOrders());
+        assertFalse(stats.partnerWorkload().get(1).online());
+        // vegSplit: item quantities of placed orders (cancelled items excluded)
+        assertEquals("Veg",stats.vegSplit().get(0).label());
+        assertEquals(2,stats.vegSplit().get(0).items());
+        assertEquals("Non-veg",stats.vegSplit().get(1).label());
+        assertEquals(3,stats.vegSplit().get(1).items());
+    }
+    @Test void adminAssignAndReassign(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        Order preparing=order("SUVP","PREPARING"), placed=order("SUVL","PLACED"),
+            delivered=order("SUVD","DELIVERED");
+        Map<String,Order> byCode=Map.of("SUVP",preparing,"SUVL",placed,"SUVD",delivered);
+        when(orders.findByOrderCode(anyString()))
+            .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
+        when(partners.findById(1L)).thenReturn(Optional.of(partner(1L,"Karthik",true,true)));
+        when(partners.findById(2L)).thenReturn(Optional.of(partner(2L,"Priya",false,true)));
+        when(partners.findById(3L)).thenReturn(Optional.of(partner(3L,"Deepak",true,false)));
+        when(partners.findById(4L)).thenReturn(Optional.of(partner(4L,"Sneha",true,true)));
+        // PREPARING -> PARTNER_ASSIGNED with event + notification
+        var v=svc.assignDeliveryPartner("SUVP",new OrderService.AssignPartnerRequest(1L));
+        assertEquals("PARTNER_ASSIGNED",v.status());
+        assertEquals("Karthik",v.deliveryPartner().name());
+        assertEquals(1L,v.deliveryPartner().id()); assertNotNull(v.assignedAt());
+        var captor=ArgumentCaptor.forClass(OrderStatusEvent.class);
+        verify(events,atLeastOnce()).save(captor.capture());
+        assertTrue(captor.getAllValues().stream().anyMatch(e->
+            "PREPARING".equals(e.fromStatus)&&"PARTNER_ASSIGNED".equals(e.toStatus)));
+        verify(notifications).notify(eq(7L),eq("ORDER"),eq("Partner assigned"),
+            anyString(),eq("SUVP"));
+        // reassign keeps the status, swaps the partner
+        var reassigned=svc.assignDeliveryPartner("SUVP",
+            new OrderService.AssignPartnerRequest(4L));
+        assertEquals("PARTNER_ASSIGNED",reassigned.status());
+        assertEquals("Sneha",reassigned.deliveryPartner().name());
+        // earlier status keeps its status but shows the partner
+        var early=svc.assignDeliveryPartner("SUVL",new OrderService.AssignPartnerRequest(1L));
+        assertEquals("PLACED",early.status());
+        assertEquals("Karthik",early.deliveryPartner().name());
+        // guards: offline, inactive, finished order, unknown partner, missing id
+        assertEquals(409,assertThrows(ApiException.class,()->svc.assignDeliveryPartner(
+            "SUVL",new OrderService.AssignPartnerRequest(2L))).httpStatus());
+        assertThrows(ApiException.class,()->svc.assignDeliveryPartner(
+            "SUVL",new OrderService.AssignPartnerRequest(3L)));
+        assertThrows(ApiException.class,()->svc.assignDeliveryPartner(
+            "SUVD",new OrderService.AssignPartnerRequest(1L)));
+        assertEquals(404,assertThrows(ApiException.class,()->svc.assignDeliveryPartner(
+            "SUVL",new OrderService.AssignPartnerRequest(99L))).httpStatus());
+        assertEquals(400,assertThrows(ApiException.class,()->svc.assignDeliveryPartner(
+            "SUVL",new OrderService.AssignPartnerRequest(null))).httpStatus());
+    }
+    @Test void adminUnassign(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=adminSvc(orders);
+        DeliveryPartner rider=partner(1L,"Karthik",true,true);
+        Order assigned=order("SUVA","PARTNER_ASSIGNED");
+        assigned.assignedPartner=rider; assigned.assignedAt=Instant.now();
+        Order placed=order("SUVL","PLACED"); placed.assignedPartner=rider;
+        placed.assignedAt=Instant.now();
+        Order pickedUp=order("SUVU","PICKED_UP"); pickedUp.assignedPartner=rider;
+        Order unassigned=order("SUVN","PLACED");
+        Map<String,Order> byCode=Map.of("SUVA",assigned,"SUVL",placed,
+            "SUVU",pickedUp,"SUVN",unassigned);
+        when(orders.findByOrderCode(anyString()))
+            .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
+        var reverted=svc.unassignDeliveryPartner("SUVA");
+        assertEquals("PREPARING",reverted.status()); // waits for a new assignment
+        assertNull(reverted.deliveryPartner()); assertNull(reverted.assignedAt());
+        var captor=ArgumentCaptor.forClass(OrderStatusEvent.class);
+        verify(events,atLeastOnce()).save(captor.capture());
+        assertTrue(captor.getAllValues().stream().anyMatch(e->
+            "PARTNER_ASSIGNED".equals(e.fromStatus)&&"PREPARING".equals(e.toStatus)));
+        var early=svc.unassignDeliveryPartner("SUVL");
+        assertEquals("PLACED",early.status()); assertNull(early.deliveryPartner());
+        assertEquals(409,assertThrows(ApiException.class,
+            ()->svc.unassignDeliveryPartner("SUVU")).httpStatus()); // too late
+        assertNotNull(pickedUp.assignedPartner);
+        assertThrows(ApiException.class,()->svc.unassignDeliveryPartner("SUVN"));
+    }
+    @Test void adminStatusSharesCustomerSideEffects(){
+        OrderRepository orders=mock(OrderRepository.class);
+        PaymentClient pay=mock(PaymentClient.class);
+        var svc=svc(orders,mock(CouponRepository.class),mock(CartClient.class),pay,
+            mock(WalletClient.class));
+        Order placed=order("SUV1","PLACED"); placed.paymentMethod="UPI";
+        placed.paymentStatus="PAID";
+        Order paid=order("SUV2","PLACED"); paid.paymentMethod="UPI";
+        paid.paymentStatus="PAID";
+        Order nearby=order("SUV3","NEARBY"); // COD_PENDING from the factory
+        Order preparing=order("SUV4","PREPARING");
+        Map<String,Order> byCode=Map.of("SUV1",placed,"SUV2",paid,
+            "SUV3",nearby,"SUV4",preparing);
+        when(orders.findByOrderCode(anyString()))
+            .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
+        assertEquals("ACCEPTED",svc.adminTransition("SUV1",
+            new OrderService.AdminStatusRequest("accepted")).status());
+        assertEquals(409,assertThrows(ApiException.class,()->svc.adminTransition("SUV1",
+            new OrderService.AdminStatusRequest("DELIVERED"))).httpStatus()); // no skipping
+        assertThrows(ApiException.class,()->svc.adminTransition("SUV1",
+            new OrderService.AdminStatusRequest("BOGUS")));
+        assertEquals(400,assertThrows(ApiException.class,()->svc.adminTransition("SUV1",
+            new OrderService.AdminStatusRequest(null))).httpStatus());
+        // admin cancel refunds exactly like a customer cancel
+        var cancelled=svc.adminTransition("SUV2",
+            new OrderService.AdminStatusRequest("CANCELLED"));
+        assertEquals("CANCELLED",cancelled.status());
+        assertEquals("REFUNDED",cancelled.paymentStatus());
+        verify(pay).refundByOrder("SUV2");
+        // cancel is only legal before PREPARING, same as for customers
+        assertThrows(ApiException.class,()->svc.adminTransition("SUV4",
+            new OrderService.AdminStatusRequest("CANCELLED")));
+        // admin delivery collects COD and fires the profile hook
+        var delivered=svc.adminTransition("SUV3",
+            new OrderService.AdminStatusRequest("DELIVERED"));
+        assertEquals("COD_COLLECTED",delivered.paymentStatus());
+        verify(profile).orderDelivered(7L,"SUV3",300);
+    }
+    @Test void progressionWaitsForAssignmentWhilePreparing(){
+        OrderRepository orders=mock(OrderRepository.class);
+        var svc=svc(orders,mock(CouponRepository.class),mock(CartClient.class),
+            mock(PaymentClient.class),mock(WalletClient.class),true);
+        DeliveryPartner rider=partner(1L,"Karthik",true,true);
+        Order preparingUnassigned=order("SUV1","PREPARING");
+        Order preparingAssigned=order("SUV2","PREPARING");
+        preparingAssigned.assignedPartner=rider;
+        Order partnerAssigned=order("SUV3","PARTNER_ASSIGNED");
+        partnerAssigned.assignedPartner=rider;
+        Order placed=order("SUV4","PLACED");
+        for(Order o:List.of(preparingUnassigned,preparingAssigned,partnerAssigned,placed))
+            o.updatedAt=Instant.now().minusSeconds(120);
+        when(orders.findByStatusIn(anyList())).thenReturn(
+            List.of(preparingUnassigned,preparingAssigned,partnerAssigned,placed));
+        svc.advanceActiveOrders();
+        assertEquals("PREPARING",preparingUnassigned.status); // waits for admin assign
+        assertEquals("PARTNER_ASSIGNED",preparingAssigned.status);
+        assertEquals("PICKED_UP",partnerAssigned.status);
+        assertEquals("ACCEPTED",placed.status);
+    }
+    @Test void adminEndpointsRequireAdminRole(){
+        OrderService service=mock(OrderService.class);
+        when(service.adminStats()).thenReturn(new OrderService.AdminStats(
+            0,0,0,0,0,0,0,0,0,0,List.of(),List.of(),List.of(),List.of(),List.of(),List.of()));
+        var controller=new OrderController(service);
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->controller.adminStats("CUSTOMER",null)).httpStatus());
+        assertEquals(401,assertThrows(ApiException.class,
+            ()->controller.adminStats(null,null)).httpStatus());
+        assertNotNull(controller.adminStats("ADMIN",null).data());
+        assertThrows(ApiException.class,
+            ()->controller.adminDeliveryPartners("DELIVERY",null,null));
+        verify(service,never()).listDeliveryPartners(any());
     }
 }
