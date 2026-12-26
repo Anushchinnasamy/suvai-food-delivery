@@ -1,6 +1,7 @@
 package com.suvai.order;
 import com.suvai.common.error.ApiException;
 import com.suvai.common.error.ErrorCode;
+import com.suvai.common.eta.EtaCalculator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,8 @@ public class OrderService {
         String instructions,boolean contactless,Instant scheduledAt,String couponCode,
         int itemSubtotal,int couponDiscount,int deliveryFee,int gst,int platformFee,int tip,int total,
         String paymentMethod,String paymentStatus,String paymentRef,int etaMinutes,
+        int originalEtaMinutes,Instant originalEtaAt,Instant etaAt,Instant etaUpdatedAt,
+        boolean delayed,int delayMinutes,
         Instant createdAt,List<EventView> events,String paymentProvider,
         String razorpayKeyId,String razorpayOrderId,int amountPaise,boolean testMode,
         DeliveryPartnerSummary deliveryPartner,Instant assignedAt) {}
@@ -1105,10 +1108,17 @@ public class OrderService {
             ? events.findByOrderIdOrderByCreatedAtAsc(o.id).stream()
                 .map(e->new EventView(e.fromStatus,e.toStatus,e.note,e.createdAt)).toList()
             : List.of();
+        Instant statusSince=ev.stream().filter(e->o.status.equals(e.toStatus()))
+            .map(EventView::createdAt).reduce((a,b)->b)
+            .orElse(o.updatedAt!=null?o.updatedAt:o.createdAt);
+        var eta=EtaCalculator.estimate(o.status,o.etaMinutes,o.createdAt,
+            o.scheduledAt,statusSince,Instant.now());
         return new OrderView(o.id,o.orderCode,o.userId,o.status,o.restaurantName,o.restaurantId,items,o.addressLine(),
             o.addressLabel,o.receiverName,o.receiverPhone,o.instructions,o.contactless,o.scheduledAt,
             o.couponCode,o.itemSubtotal,o.couponDiscount,o.deliveryFee,o.gst,o.platformFee,o.tip,o.total,
-            o.paymentMethod,o.paymentStatus,o.paymentRef,o.etaMinutes,o.createdAt,ev,
+            o.paymentMethod,o.paymentStatus,o.paymentRef,eta.etaMinutes(),eta.originalEtaMinutes(),
+            eta.originalEtaAt(),eta.etaAt(),eta.etaUpdatedAt(),eta.delayed(),eta.delayMinutes(),
+            o.createdAt,ev,
             pay==null?null:pay.provider(),pay==null?null:pay.razorpayKeyId(),
             pay==null?null:pay.razorpayOrderId(),pay==null?o.total*100:pay.amountPaise(),
             pay!=null&&pay.testMode(),
