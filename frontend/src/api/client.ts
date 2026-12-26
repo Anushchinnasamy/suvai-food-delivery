@@ -127,19 +127,34 @@ export function currentUser(): UserView | null {
   }
 }
 
-async function rawFetch<T>(path: string, init: RequestInit): Promise<T> {
+export interface FetchOptions {
+  /** Per-attempt timeout. Cold-starting hosted services can take a
+   *  while to wake, so reads get a generous budget plus one retry. */
+  timeoutMs?: number;
+  /** Called when a request is still pending after ~6s, or is about to
+   *  be retried — lets screens show a friendly "waking up" state. */
+  onSlow?: () => void;
+}
+
+const FRIENDLY_NETWORK_ERROR =
+  'We could not reach Suvai just now. Please check your connection and try again in a moment.';
+
+async function rawFetch<T>(path: string, init: RequestInit, timeoutMs = 45_000): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('X-Correlation-Id', crypto.randomUUID());
   if (init.body) headers.set('Content-Type', 'application/json');
   const token = localStorage.getItem(ACCESS_KEY);
   if (token) headers.set('Authorization', `Bearer ${token}`);
 
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
-    response = await fetch(apiUrl(path), { ...init, headers });
+    response = await fetch(apiUrl(path), { ...init, headers, signal: controller.signal });
   } catch {
-    throw new ApiClientError(0, 'NETWORK',
-      'Cannot reach the server. Is the API gateway running (locally on port 8080, or VITE_API_URL on Vercel)?');
+    throw new ApiClientError(0, 'NETWORK', FRIENDLY_NETWORK_ERROR);
+  } finally {
+    window.clearTimeout(timer);
   }
   const body = (await response.json().catch(() => null)) as ApiResponse<T> | null;
   if (!response.ok || !body?.success) {
@@ -179,15 +194,35 @@ async function tryRefresh(): Promise<boolean> {
   return refreshing;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+const RETRYABLE_STATUSES = new Set([0, 502, 503, 504]);
+const sleep = (ms: number) => new Promise<void>((r) => { window.setTimeout(r, ms); });
+
+export async function apiFetch<T>(
+  path: string, init: RequestInit = {}, options: FetchOptions = {},
+): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const isRead = method === 'GET' || method === 'HEAD';
+  const slowTimer = options.onSlow
+    ? window.setTimeout(() => options.onSlow?.(), 6_000) : undefined;
   try {
-    return await rawFetch<T>(path, init);
-  } catch (error) {
-    if (error instanceof ApiClientError && error.status === 401
-      && !path.includes('/auth/') && (await tryRefresh())) {
-      return rawFetch<T>(path, init);
+    try {
+      return await rawFetch<T>(path, init, options.timeoutMs ?? (isRead ? 45_000 : 30_000));
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401
+        && !path.includes('/auth/') && (await tryRefresh())) {
+        return await rawFetch<T>(path, init, options.timeoutMs ?? 45_000);
+      }
+      // One patient retry for reads: hosted services sleep when idle
+      // and the first hit while they wake can drop or 502/503/504.
+      if (isRead && error instanceof ApiClientError && RETRYABLE_STATUSES.has(error.status)) {
+        options.onSlow?.();
+        await sleep(4_000);
+        return await rawFetch<T>(path, init, 75_000);
+      }
+      throw error;
     }
-    throw error;
+  } finally {
+    if (slowTimer !== undefined) window.clearTimeout(slowTimer);
   }
 }
 
@@ -257,10 +292,17 @@ export const api = {
   get: <T>(path: string) => cachedGet<T>(path),
   /** Always hit the network (manual Refresh buttons, live group state),
    *  updating the cache with the fresh copy. Never serves stale data. */
-  getFresh: async <T>(path: string): Promise<T> => {
-    const data = await apiFetch<T>(path);
-    if (ttlFor(path)) getCache.set(path, { at: Date.now(), data });
-    return data;
+  getFresh: async <T>(path: string, options: FetchOptions = {}): Promise<T> => {
+    const existing = inFlight.get(path);
+    if (existing) return existing as Promise<T>; // de-dupe concurrent identical reads
+    const p = apiFetch<T>(path, {}, options)
+      .then((data) => {
+        if (ttlFor(path)) getCache.set(path, { at: Date.now(), data });
+        return data;
+      })
+      .finally(() => { if (inFlight.get(path) === (p as Promise<unknown>)) inFlight.delete(path); });
+    inFlight.set(path, p as Promise<unknown>);
+    return p;
   },
   post: <T>(path: string, payload?: unknown, headers?: Record<string, string>) =>
     mutate(apiFetch<T>(path, { method: 'POST', headers, body: payload ? JSON.stringify(payload) : undefined })),
