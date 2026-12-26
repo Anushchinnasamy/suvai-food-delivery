@@ -46,7 +46,7 @@ class OrderServiceTest {
         groupClient=mock(GroupClient.class);
         trackingClient=mock(TrackingClient.class);
         return new OrderService(orders,coupons,events,partners,cart,pay,wallet,
-            notifications,profile,authClient,catalogClient,groupClient,trackingClient,progression,60,60,180,120,60,60,60);
+            notifications,profile,authClient,catalogClient,groupClient,trackingClient,progression,60,60,180,120,60,60);
     }
     private OrderService adminSvc(OrderRepository orders){
         return svc(orders,mock(CouponRepository.class),mock(CartClient.class),
@@ -120,7 +120,11 @@ class OrderServiceTest {
         PaymentClient pay=mock(PaymentClient.class);
         var svc=svc(orders,mock(CouponRepository.class),mock(CartClient.class),pay,mock(WalletClient.class));
         ApiException ex=assertThrows(ApiException.class,()->svc.transition(7L,"SUV123","DELIVERED",null));
-        assertEquals(409,ex.httpStatus());
+        assertEquals(409,ex.httpStatus()); // no skipping to DELIVERED
+        o.status="NEARBY";
+        assertEquals(403,assertThrows(ApiException.class,
+            ()->svc.transition(7L,"SUV123","DELIVERED",null)).httpStatus());
+        o.status="PLACED";
         var cancelled=svc.cancel(7L,"SUV123");
         assertEquals("CANCELLED",cancelled.status()); assertEquals("REFUNDED",cancelled.paymentStatus());
         verify(pay).refundByOrder("SUV123");
@@ -399,13 +403,14 @@ class OrderServiceTest {
         // cancel is only legal before PREPARING, same as for customers
         assertThrows(ApiException.class,()->svc.adminTransition("SUV4",
             new OrderService.AdminStatusRequest("CANCELLED")));
-        // admin delivery collects COD and fires the profile hook
-        var delivered=svc.adminTransition("SUV3",
-            new OrderService.AdminStatusRequest("DELIVERED"));
-        assertEquals("COD_COLLECTED",delivered.paymentStatus());
-        verify(profile).orderDelivered(7L,"SUV3",300);
+        // admin cannot mark delivered or collect COD: partner OTP only
+        assertEquals(403,assertThrows(ApiException.class,()->svc.adminTransition("SUV3",
+            new OrderService.AdminStatusRequest("DELIVERED"))).httpStatus());
+        assertEquals("NEARBY",nearby.status);
+        assertEquals("COD_PENDING",nearby.paymentStatus);
+        verify(profile,never()).orderDelivered(7L,"SUV3",300);
     }
-    @Test void progressionWaitsForAssignmentThenCompletesAfterAssign(){
+    @Test void progressionWaitsForAssignmentThenStopsAtNearby(){
         OrderRepository orders=mock(OrderRepository.class);
         var svc=svc(orders,mock(CouponRepository.class),mock(CartClient.class),
             mock(PaymentClient.class),mock(WalletClient.class),true);
@@ -419,27 +424,31 @@ class OrderServiceTest {
         Order placed=order("SUV4","PLACED");
         Order cancelled=order("SUV6","CANCELLED");
         // Long overdue: pre-assignment orders stop at waiting, assigned
-        // orders catch up all the way to DELIVERED in one poll.
+        // orders catch up to NEARBY in one poll and stop there — only
+        // the partner's OTP confirmation can mark DELIVERED.
         for(Order o:List.of(preparingUnassigned,preparingAssigned,waiting,partnerAssigned,placed,cancelled))
             o.updatedAt=Instant.now().minusSeconds(3600);
         when(orders.findByStatusInForUpdate(anyList())).thenReturn(
             List.of(preparingUnassigned,preparingAssigned,waiting,partnerAssigned,placed));
         svc.advanceActiveOrders();
         assertEquals("WAITING_PARTNER_ASSIGNMENT",preparingUnassigned.status);
-        assertEquals("DELIVERED",preparingAssigned.status); // assigned early: skips waiting
+        assertEquals("NEARBY",preparingAssigned.status); // assigned early: skips waiting
         assertEquals("WAITING_PARTNER_ASSIGNMENT",waiting.status); // stopped until admin assigns
-        assertEquals("DELIVERED",partnerAssigned.status);
-        assertEquals("COD_COLLECTED",partnerAssigned.paymentStatus);
+        assertEquals("NEARBY",partnerAssigned.status);
+        assertEquals("COD_PENDING",partnerAssigned.paymentStatus); // COD only on partner delivery
         assertEquals("WAITING_PARTNER_ASSIGNMENT",placed.status); // PLACED->...->waiting, then stops
         assertEquals("CANCELLED",cancelled.status);
-        verify(profile).orderDelivered(7L,"SUV3",300);
+        verify(profile,never()).orderDelivered(anyLong(),anyString(),anyInt());
+        // Another poll still leaves NEARBY untouched.
+        svc.advanceActiveOrders();
+        assertEquals("NEARBY",partnerAssigned.status);
         // Not yet due: a just-assigned order stays PARTNER_ASSIGNED.
         Order fresh=order("SUV7","PARTNER_ASSIGNED");
         fresh.assignedPartner=rider; fresh.updatedAt=Instant.now();
         when(orders.findByStatusInForUpdate(anyList())).thenReturn(List.of(fresh));
         svc.advanceActiveOrders();
         assertEquals("PARTNER_ASSIGNED",fresh.status);
-        // Assigning the waiting order restarts background completion.
+        // Assigning the waiting order restarts background progression to NEARBY.
         when(orders.findByOrderCode("SUV5")).thenReturn(Optional.of(waiting));
         when(partners.findById(1L)).thenReturn(Optional.of(rider));
         var assigned=svc.assignDeliveryPartner("SUV5",new OrderService.AssignPartnerRequest(1L));
@@ -447,7 +456,8 @@ class OrderServiceTest {
         waiting.updatedAt=Instant.now().minusSeconds(3600);
         when(orders.findByStatusInForUpdate(anyList())).thenReturn(List.of(waiting));
         svc.advanceActiveOrders();
-        assertEquals("DELIVERED",waiting.status);
+        assertEquals("NEARBY",waiting.status);
+        assertEquals("COD_PENDING",waiting.paymentStatus);
     }
     @Test void adminOrderDetailEnrichesCustomerRestaurantAndGroup(){
         OrderRepository orders=mock(OrderRepository.class);
@@ -525,16 +535,36 @@ class OrderServiceTest {
         Order preparing=order("SUV2","PREPARING"); preparing.id=2L;
         preparing.receiverName="Priya";
         Order pending=order("SUV3","PAYMENT_PENDING"); pending.id=3L;
+        DeliveryPartner rider=partner(5L,"Karthik",true,true);
+        preparing.status="PARTNER_ASSIGNED"; preparing.assignedPartner=rider;
+        preparing.assignedAt=Instant.now();
         when(orders.findByRestaurantIdOrderByCreatedAtDesc(3L))
             .thenReturn(List.of(placed,preparing,pending));
         var list=svc.restaurantOrders(50L,null,null);
         assertEquals(List.of("SUV1","SUV2"),
             list.stream().map(OrderService.OrderView::orderCode).toList()); // pending hidden
         assertEquals(1,svc.restaurantOrders(50L,"priya",null).size());
-        assertEquals(1,svc.restaurantOrders(50L,null,"preparing").size());
+        assertEquals(1,svc.restaurantOrders(50L,null,"partner_assigned").size());
+        // list enriches the assigned partner; unassigned stays null (waiting)
+        var assignedView=list.stream().filter(v->v.orderCode().equals("SUV2"))
+            .findFirst().orElseThrow();
+        assertNotNull(assignedView.deliveryPartner());
+        assertEquals("Karthik",assignedView.deliveryPartner().name());
+        assertEquals("9840011223",assignedView.deliveryPartner().phone());
+        assertEquals("Honda Activa",assignedView.deliveryPartner().vehicle());
+        assertEquals("Adyar",assignedView.deliveryPartner().area());
+        assertTrue(assignedView.deliveryPartner().online());
+        assertNotNull(assignedView.assignedAt());
+        assertNull(list.stream().filter(v->v.orderCode().equals("SUV1"))
+            .findFirst().orElseThrow().deliveryPartner());
         verify(orders,atLeastOnce()).findByRestaurantIdOrderByCreatedAtDesc(3L);
         Order other=order("SUVX","PLACED"); other.restaurantId=9L;
         when(orders.findByOrderCode("SUV1")).thenReturn(Optional.of(placed));
+        when(orders.findByOrderCode("SUV2")).thenReturn(Optional.of(preparing));
+        // detail carries the same partner card data
+        var detailPartner=svc.restaurantOrderDetail(50L,"SUV2").order();
+        assertEquals("Karthik",detailPartner.deliveryPartner().name());
+        assertEquals(preparing.assignedAt,detailPartner.assignedAt());
         when(orders.findByOrderCode("SUVX")).thenReturn(Optional.of(other));
         assertEquals("SUV1",svc.restaurantOrderDetail(50L,"SUV1").order().orderCode());
         assertEquals(403,assertThrows(ApiException.class,
