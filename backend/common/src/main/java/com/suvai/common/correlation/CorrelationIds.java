@@ -10,6 +10,8 @@ public final class CorrelationIds {
     public static final String USER_ROLE_HEADER = "X-User-Role";
     /** JWT "tv" claim forwarded by the gateway when the token carries one. */
     public static final String TOKEN_VERSION_HEADER = "X-Token-Version";
+    /** Shared secret for service-to-service internal endpoints. */
+    public static final String INTERNAL_SERVICE_KEY_HEADER = "X-Internal-Service-Key";
 
     private CorrelationIds() {
     }
