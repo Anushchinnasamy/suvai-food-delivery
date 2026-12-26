@@ -41,7 +41,6 @@ suvai:
     pickup-delay-seconds: ${ORDER_PICKUP_DELAY_SECONDS:120}
     on-the-way-delay-seconds: ${ORDER_ON_THE_WAY_DELAY_SECONDS:60}
     nearby-delay-seconds: ${ORDER_NEARBY_DELAY_SECONDS:60}
-    delivered-delay-seconds: ${ORDER_DELIVERED_DELAY_SECONDS:60}
 management:
   endpoints:
     web:
