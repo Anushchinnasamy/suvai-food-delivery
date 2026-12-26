@@ -57,7 +57,12 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin }: {
   const ordersState = useOrders(!!user);
   const { orders, busyCode, notice } = ordersState;
 
-  const [selectedId, setSelectedId] = useState<number | null>(readStoredRestaurantId);
+  // Partner accounts linked to a restaurant are locked to it; the
+  // selector below is only for accounts without a link (e.g. admin).
+  const lockedRestaurantId = user?.restaurantId ?? null;
+  const [selectedId, setSelectedId] = useState<number | null>(
+    () => lockedRestaurantId ?? readStoredRestaurantId(),
+  );
   const [restaurantQuery, setRestaurantQuery] = useState('');
   const [menu, setMenu] = useState<MenuView | null>(null);
   const [menuLoading, setMenuLoading] = useState(false);
@@ -67,17 +72,23 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin }: {
   const [availability, setAvailability] = useState<Availability>(readAvailability);
 
   // Default to the first catalog restaurant when nothing valid is stored.
+  // A linked partner account always stays on its own restaurant, even
+  // if that restaurant is not in the loaded catalog page.
   useEffect(() => {
+    if (lockedRestaurantId != null) {
+      if (selectedId !== lockedRestaurantId) setSelectedId(lockedRestaurantId);
+      return;
+    }
     if (catalog.restaurants.length === 0) return;
     if (selectedId == null || !catalog.restaurants.some((r) => r.id === selectedId)) {
       setSelectedId(catalog.restaurants[0].id);
     }
-  }, [catalog.restaurants, selectedId]);
+  }, [catalog.restaurants, selectedId, lockedRestaurantId]);
 
   useEffect(() => {
-    if (selectedId == null) return;
+    if (selectedId == null || lockedRestaurantId != null) return;
     try { localStorage.setItem(RESTAURANT_KEY, String(selectedId)); } catch { /* storage unavailable */ }
-  }, [selectedId]);
+  }, [selectedId, lockedRestaurantId]);
 
   const selected = useMemo(
     () => catalog.restaurants.find((r) => r.id === selectedId) ?? null,
@@ -230,7 +241,24 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin }: {
         title="Your restaurant"
         action={<RefreshButton busy={catalog.loading} onClick={() => void catalog.refresh()} />}
       >
-        {catalog.loading && catalog.restaurants.length === 0 ? (
+        {lockedRestaurantId != null ? (
+          <div className="space-y-3">
+            <p className="rounded-card border border-suvai-border bg-suvai-cream/60 px-4 py-3 text-sm text-suvai-muted" role="note">
+              This account is linked to{' '}
+              <b className="text-suvai-ink">
+                {selected ? `${selected.name} · ${selected.area}` : `restaurant #${lockedRestaurantId}`}
+              </b>
+              , so the dashboard is set to your restaurant.
+            </p>
+            {selected && (
+              <p className="text-sm text-suvai-muted">
+                <b className="text-suvai-ink">{selected.name}</b> · {selected.area} · {selected.cuisines}
+                {' '}· ★ {selected.rating.toFixed(1)} ({selected.ratingCount.toLocaleString('en-IN')})
+                {' '}· {selected.openNow ? 'Open now' : 'Closed right now'} · {selected.deliveryTime}
+              </p>
+            )}
+          </div>
+        ) : catalog.loading && catalog.restaurants.length === 0 ? (
           <LoadingRows label="Loading restaurants" />
         ) : catalog.error && catalog.restaurants.length === 0 ? (
           <EmptyState title="Restaurants could not be loaded" body={catalog.error} />
