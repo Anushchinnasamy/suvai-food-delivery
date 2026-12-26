@@ -219,6 +219,8 @@ class GatewayFiltersTest {
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/admin"));
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/admin/restaurants"));
         assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/admin/stats"));
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/partner/restaurant"));
+        assertFalse(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/partner/dishes"));
         assertTrue(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/restaurants"));
         assertTrue(JwtAuthFilter.isPublic(HttpMethod.GET, "/api/v1/catalog/administrator"));
 
