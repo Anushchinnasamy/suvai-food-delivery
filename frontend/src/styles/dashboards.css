@@ -47,3 +47,37 @@
   .suvai-dash { padding-bottom: env(safe-area-inset-bottom); }
   .suvai-dash h1 { overflow-wrap: break-word; }
 }
+
+/* Admin design upgrade: heritage kolam dots, gold rim, chart motion */
+.suvai-dash-hero {
+  border: 1px solid rgba(217, 164, 65, 0.45);
+  background:
+    radial-gradient(circle, rgba(235, 203, 139, 0.16) 1.2px, transparent 1.3px) 0 0 / 22px 22px,
+    linear-gradient(135deg, #14532d 0%, #0e3a21 55%, #082b18 100%);
+}
+.suvai-chart-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+.suvai-chart-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, #124a2a, #c48a1a, #b5441a);
+}
+.suvai-chart-card:hover { transform: translateY(-2px); }
+.suvai-stat-btn { transition: transform 0.2s ease; }
+.suvai-stat-btn:hover { transform: translateY(-2px); }
+.suvai-stat-btn:active { transform: scale(0.99); }
+@keyframes suvai-bar-grow { from { width: 0; } }
+.suvai-chart-bar { animation: suvai-bar-grow 0.9s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes suvai-line-draw { from { stroke-dasharray: 1600; stroke-dashoffset: 1600; } to { stroke-dasharray: 1600; stroke-dashoffset: 0; } }
+.suvai-chart-line { animation: suvai-line-draw 1.4s ease-out both; }
+@keyframes suvai-fade-in { from { opacity: 0; } }
+.suvai-chart-fade { animation: suvai-fade-in 1s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .suvai-chart-bar, .suvai-chart-line, .suvai-chart-fade { animation: none; }
+  .suvai-chart-card:hover, .suvai-stat-btn:hover { transform: none; }
+}
