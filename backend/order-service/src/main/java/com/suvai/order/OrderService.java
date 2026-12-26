@@ -71,6 +71,13 @@ public class OrderService {
                                    AddressDetail address,RestaurantDetail restaurant,
                                    GroupDetail group,int codCollectAmount,Instant updatedAt) {}
     public record AssignPartnerRequest(Long deliveryPartnerId) {}
+    // ---- partner DTOs (restaurant / delivery dashboards) ----
+    public record StatusRequest(String toStatus) {}
+    /** Self-service delivery profile fields; online/active/rating/trips
+     *  and the account link are never editable through this request. */
+    public record DeliveryProfileRequest(String name,String phone,String area,String vehicle) {}
+    public record OnlineRequest(Boolean online) {}
+    public record DeliverRequest(String otp) {}
     public record PlaceOrderRequest(String addressLabel,String flat,String street,String landmark,String city,
         String pinCode,String receiverName,String receiverPhone,String instructions,Boolean contactless,
         Instant scheduledAt,String couponCode,Integer tip,String paymentMethod,
@@ -81,7 +88,7 @@ public class OrderService {
     private final CartClient cartClient; private final PaymentClient paymentClient; private final WalletClient walletClient;
     private final NotificationClient notificationClient; private final ProfileClient profileClient;
     private final AuthClient authClient; private final CatalogClient catalogClient;
-    private final GroupClient groupClient;
+    private final GroupClient groupClient; private final TrackingClient trackingClient;
     private final boolean progressionEnabled;
     private final long acceptDelaySeconds,preparingDelaySeconds,readyDelaySeconds,
         pickupDelaySeconds,onTheWayDelaySeconds,nearbyDelaySeconds,deliveredDelaySeconds;
@@ -90,6 +97,7 @@ public class OrderService {
         CartClient cartClient,PaymentClient paymentClient,WalletClient walletClient,
         NotificationClient notificationClient,ProfileClient profileClient,
         AuthClient authClient,CatalogClient catalogClient,GroupClient groupClient,
+        TrackingClient trackingClient,
         @Value("${suvai.order.progression-enabled:${suvai.order.demo-progression-enabled:true}}") boolean progressionEnabled,
         @Value("${suvai.order.accept-delay-seconds:60}") long acceptDelaySeconds,
         @Value("${suvai.order.preparing-delay-seconds:60}") long preparingDelaySeconds,
@@ -103,6 +111,7 @@ public class OrderService {
         this.paymentClient=paymentClient;this.walletClient=walletClient;
         this.notificationClient=notificationClient;this.profileClient=profileClient;
         this.authClient=authClient;this.catalogClient=catalogClient;this.groupClient=groupClient;
+        this.trackingClient=trackingClient;
         this.progressionEnabled=progressionEnabled;
         this.acceptDelaySeconds=acceptDelaySeconds;this.preparingDelaySeconds=preparingDelaySeconds;
         this.readyDelaySeconds=readyDelaySeconds;this.pickupDelaySeconds=pickupDelaySeconds;
@@ -280,10 +289,16 @@ public class OrderService {
             throw ApiException.conflict("Assign a delivery partner before moving to PARTNER_ASSIGNED");
         String from=o.status; o.status=to; o.updatedAt=Instant.now();
         if(to.equals("DELIVERED")&&o.paymentStatus.equals("COD_PENDING")) o.paymentStatus="COD_COLLECTED";
+        if(to.equals("DELIVERED")) countTrip(o);
         orders.save(o); events.save(new OrderStatusEvent(o,from,to,note));
         notifyStatus(o);
         if(to.equals("DELIVERED")) profileClient.orderDelivered(o.userId,o.orderCode,o.total);
         return view(o,true);
+    }
+    /** A completed delivery counts as one trip for the assigned partner. */
+    private void countTrip(Order o){
+        if(o.assignedPartner!=null){ o.assignedPartner.trips++;
+            o.assignedPartner.updatedAt=Instant.now(); partners.save(o.assignedPartner); }
     }
     /** Shared cancellation: gateway/wallet refund, event, notification. */
     private OrderView cancelOrder(Order o,String note){
@@ -329,6 +344,7 @@ public class OrderService {
             String from=o.status; o.status=next; o.updatedAt=due;
             if(next.equals("DELIVERED")&&o.paymentStatus.equals("COD_PENDING"))
                 o.paymentStatus="COD_COLLECTED";
+            if(next.equals("DELIVERED")) countTrip(o);
             orders.save(o);
             events.save(new OrderStatusEvent(o,from,next,"Automatic progression"));
             notifyStatus(o);
@@ -396,17 +412,23 @@ public class OrderService {
         return partners.findById(id)
             .orElseThrow(()->ApiException.notFound("Delivery partner",id));
     }
-    private void applyPartner(DeliveryPartner p,DeliveryPartnerRequest req,boolean creating){
+    /** Shared name/phone/area/vehicle validation (admin + self-service). */
+    private static Map<String,String> partnerFieldErrors(String name,String phone,
+                                                         String area,String vehicle){
         Map<String,String> errors=new LinkedHashMap<>();
-        if(req==null) throw ApiException.validation("Delivery partner details are required",Map.of());
-        if(isBlank(req.name())) errors.put("name","required");
-        else if(req.name().trim().length()>120) errors.put("name","max 120 characters");
-        if(isBlank(req.phone())) errors.put("phone","required");
-        else if(req.phone().trim().length()>20) errors.put("phone","max 20 characters");
-        if(isBlank(req.area())) errors.put("area","required");
-        else if(req.area().trim().length()>120) errors.put("area","max 120 characters");
-        if(req.vehicle()!=null&&req.vehicle().trim().length()>120)
+        if(isBlank(name)) errors.put("name","required");
+        else if(name.trim().length()>120) errors.put("name","max 120 characters");
+        if(isBlank(phone)) errors.put("phone","required");
+        else if(phone.trim().length()>20) errors.put("phone","max 20 characters");
+        if(isBlank(area)) errors.put("area","required");
+        else if(area.trim().length()>120) errors.put("area","max 120 characters");
+        if(vehicle!=null&&vehicle.trim().length()>120)
             errors.put("vehicle","max 120 characters");
+        return errors;
+    }
+    private void applyPartner(DeliveryPartner p,DeliveryPartnerRequest req,boolean creating){
+        if(req==null) throw ApiException.validation("Delivery partner details are required",Map.of());
+        Map<String,String> errors=partnerFieldErrors(req.name(),req.phone(),req.area(),req.vehicle());
         if(req.rating()!=null&&(!Double.isFinite(req.rating())||req.rating()<0||req.rating()>5))
             errors.put("rating","must be between 0 and 5");
         if(req.trips()!=null&&req.trips()<0) errors.put("trips","must be 0 or more");
@@ -459,7 +481,10 @@ public class OrderService {
      */
     @Transactional(readOnly=true)
     public AdminOrderDetail adminOrderDetail(String orderCode){
-        Order o=requireOrder(orderCode);
+        return buildOrderDetail(requireOrder(orderCode));
+    }
+    /** Shared complete-detail builder (admin + partner dashboards). */
+    private AdminOrderDetail buildOrderDetail(Order o){
         var account=authClient.user(o.userId);
         var customer=new CustomerDetail(o.userId,
             account==null?null:account.name(),account==null?null:account.email(),
@@ -666,6 +691,254 @@ public class OrderService {
             events.save(new OrderStatusEvent(o,o.status,o.status,note));
         }
         return view(o,true);
+    }
+    // ---- partner dashboards (role checked in the controller;
+    //      account link + ownership enforced here) ----
+    /**
+     * Resolve the catalog restaurant a RESTAURANT account manages, from
+     * auth-service (the JWT role alone does not carry the link). An
+     * account with no link, or whose stored role is not RESTAURANT
+     * (e.g. a stale token after demotion), is forbidden.
+     */
+    private Long requireRestaurantId(Long userId){
+        var account=authClient.requireUser(userId);
+        if(account==null||account.restaurantId()==null)
+            throw ApiException.forbidden(
+                "This restaurant account is not linked to a restaurant");
+        if(account.role()!=null&&!"RESTAURANT".equals(account.role()))
+            throw ApiException.forbidden("Restaurant access required");
+        return account.restaurantId();
+    }
+    private Order requireRestaurantOrder(Long userId,String orderCode){
+        Long restaurantId=requireRestaurantId(userId);
+        Order o=requireOrder(orderCode);
+        if(!restaurantId.equals(o.restaurantId))
+            throw ApiException.forbidden("This order belongs to another restaurant");
+        return o;
+    }
+    /** Own restaurant's orders, newest first; unpaid PAYMENT_PENDING
+     *  orders are not placed yet and stay hidden from the kitchen. */
+    @Transactional(readOnly=true)
+    public List<OrderView> restaurantOrders(Long userId,String search,String status){
+        Long restaurantId=requireRestaurantId(userId);
+        String wanted=isBlank(status)?null:status.trim().toUpperCase(Locale.ROOT);
+        return orders.findByRestaurantIdOrderByCreatedAtDesc(restaurantId).stream()
+            .filter(o->!o.status.equals("PAYMENT_PENDING"))
+            .filter(o->wanted==null||wanted.equals(o.status))
+            .filter(o->matches(search,o.orderCode,o.restaurantName,o.receiverName,o.receiverPhone))
+            .sorted(OrderService::newestFirst)
+            .map(o->view(o,false)).toList();
+    }
+    @Transactional(readOnly=true)
+    public AdminOrderDetail restaurantOrderDetail(Long userId,String orderCode){
+        return buildOrderDetail(requireRestaurantOrder(userId,orderCode));
+    }
+    /**
+     * Kitchen moves only: ACCEPTED, PREPARING, ready
+     * (WAITING_PARTNER_ASSIGNMENT, or PARTNER_ASSIGNED when a partner is
+     * already assigned), and CANCELLED as a rejection (same refund path
+     * as a customer/admin cancel, legal only before PREPARING).
+     * Delivery-leg statuses are forbidden for this role; illegal steps
+     * within the allowed set conflict via the shared state machine.
+     */
+    @Transactional
+    public OrderView restaurantTransition(Long userId,String orderCode,StatusRequest req){
+        String to=requireToStatus(req);
+        if(!Set.of("ACCEPTED","PREPARING","WAITING_PARTNER_ASSIGNMENT",
+                "PARTNER_ASSIGNED","CANCELLED").contains(to))
+            throw ApiException.forbidden(
+                "Restaurant partners cannot move orders to "+to);
+        Order o=requireRestaurantOrder(userId,orderCode);
+        if(o.status.equals("PAYMENT_PENDING"))
+            throw ApiException.conflict("Order is not placed yet (payment pending)");
+        if(to.equals("CANCELLED")) return cancelOrder(o,"Rejected by restaurant");
+        if(to.equals("WAITING_PARTNER_ASSIGNMENT")&&o.assignedPartner!=null)
+            throw ApiException.conflict("A delivery partner is already assigned;"
+                +" move the order to PARTNER_ASSIGNED when it is ready");
+        return transitionOrder(o,to,"Restaurant status update");
+    }
+    /**
+     * Resolve the delivery-partner row for a DELIVERY account: the row
+     * whose linkedUserId is this user, else the row whose id is the
+     * account's riderId (auth stores it as text; a non-numeric riderId
+     * simply cannot match a row id). No matching row is an honest 404;
+     * a riderId pointing at a row linked to a different user is 403.
+     */
+    private DeliveryPartner requireDeliveryPartner(Long userId){
+        var account=authClient.requireUser(userId);
+        if(account==null)
+            throw ApiException.notFound("Delivery partner profile",userId);
+        if(account.role()!=null&&!"DELIVERY".equals(account.role()))
+            throw ApiException.forbidden("Delivery access required");
+        var linked=partners.findFirstByLinkedUserIdOrderByIdAsc(userId);
+        if(linked.isPresent()) return linked.get();
+        Long riderRowId=null;
+        if(!isBlank(account.riderId())){
+            try{ riderRowId=Long.parseLong(account.riderId().trim()); }
+            catch(NumberFormatException ignored){ /* text rider ids match no row */ }
+        }
+        if(riderRowId!=null){
+            var byRiderId=partners.findById(riderRowId);
+            if(byRiderId.isPresent()){
+                DeliveryPartner p=byRiderId.get();
+                if(p.linkedUserId!=null&&!p.linkedUserId.equals(userId))
+                    throw ApiException.forbidden(
+                        "This delivery profile is linked to another account");
+                return p;
+            }
+        }
+        throw ApiException.notFound("Delivery partner profile",userId);
+    }
+    /** First self-service touch of a riderId-matched row records the link. */
+    private void linkIfNeeded(DeliveryPartner p,Long userId){
+        if(p.linkedUserId==null){ p.linkedUserId=userId; partners.save(p); }
+    }
+    @Transactional(readOnly=true)
+    public DeliveryPartnerView deliveryProfile(Long userId){
+        return partnerView(requireDeliveryPartner(userId),activeOrderCounts());
+    }
+    /** Own profile only; online/active/rating/trips/link are untouched. */
+    @Transactional
+    public DeliveryPartnerView updateDeliveryProfile(Long userId,DeliveryProfileRequest req){
+        DeliveryPartner p=requireDeliveryPartner(userId);
+        if(req==null) throw ApiException.validation("Profile details are required",Map.of());
+        Map<String,String> errors=partnerFieldErrors(req.name(),req.phone(),req.area(),req.vehicle());
+        if(!errors.isEmpty())
+            throw ApiException.validation("Please fix the highlighted fields",errors);
+        p.name=req.name().trim(); p.phone=req.phone().trim(); p.area=req.area().trim();
+        p.vehicle=isBlank(req.vehicle())?null:req.vehicle().trim();
+        p.updatedAt=Instant.now();
+        linkIfNeeded(p,userId);
+        return partnerView(partners.save(p),activeOrderCounts());
+    }
+    @Transactional
+    public DeliveryPartnerView setDeliveryOnline(Long userId,OnlineRequest req){
+        if(req==null||req.online()==null)
+            throw ApiException.validation("online is required",Map.of("online","required"));
+        DeliveryPartner p=requireDeliveryPartner(userId);
+        if(req.online()&&!p.active)
+            throw ApiException.conflict("Delivery partner is inactive and cannot go online");
+        p.online=req.online(); p.updatedAt=Instant.now();
+        linkIfNeeded(p,userId);
+        return partnerView(partners.save(p),activeOrderCounts());
+    }
+    private boolean isMine(DeliveryPartner p,Order o){
+        return o.assignedPartner!=null&&Objects.equals(o.assignedPartner.id,p.id);
+    }
+    private boolean isClaimablePool(Order o){
+        return o.status.equals("WAITING_PARTNER_ASSIGNMENT")&&o.assignedPartner==null;
+    }
+    /** Orders assigned to me (any status) plus the unassigned
+     *  WAITING_PARTNER_ASSIGNMENT pool I can claim, newest first. */
+    @Transactional(readOnly=true)
+    public List<OrderView> deliveryOrders(Long userId){
+        DeliveryPartner p=requireDeliveryPartner(userId);
+        Map<Long,Order> visible=new LinkedHashMap<>();
+        for(Order o:orders.findByAssignedPartnerIdOrderByCreatedAtDesc(p.id))
+            visible.put(o.id,o);
+        for(Order o:orders.findByStatusIn(List.of("WAITING_PARTNER_ASSIGNMENT")))
+            if(isClaimablePool(o)) visible.putIfAbsent(o.id,o);
+        return visible.values().stream().sorted(OrderService::newestFirst)
+            .map(o->view(o,false)).toList();
+    }
+    @Transactional(readOnly=true)
+    public AdminOrderDetail deliveryOrderDetail(Long userId,String orderCode){
+        DeliveryPartner p=requireDeliveryPartner(userId);
+        Order o=requireOrder(orderCode);
+        if(!isMine(p,o)&&!isClaimablePool(o))
+            throw ApiException.forbidden("This order is not assigned to you");
+        return buildOrderDetail(o);
+    }
+    /**
+     * Claim a waiting pool order (row-locked, so concurrent claims
+     * serialise and the loser sees the winner's assignment and gets a
+     * 409) or accept an order already assigned to me. Claiming needs an
+     * active, online partner; accepting an assigned order needs active
+     * (going offline after assignment does not strand the order).
+     * Re-accepting an order already in progress is idempotent.
+     */
+    @Transactional
+    public OrderView deliveryAccept(Long userId,String orderCode){
+        DeliveryPartner p=requireDeliveryPartner(userId);
+        Order o=orders.findByOrderCodeForUpdate(orderCode)
+            .orElseThrow(()->ApiException.notFound("Order",orderCode));
+        if(isMine(p,o)){
+            if(!p.active) throw ApiException.conflict("Delivery partner is inactive");
+            if(o.status.equals("DELIVERED")||o.status.equals("CANCELLED"))
+                throw ApiException.conflict("Order is already "+o.status.toLowerCase(Locale.ROOT));
+            linkIfNeeded(p,userId);
+            if(o.status.equals("WAITING_PARTNER_ASSIGNMENT"))
+                return transitionOrder(o,"PARTNER_ASSIGNED",
+                    "Delivery partner accepted: "+p.name);
+            return view(o,true); // already accepted / in progress
+        }
+        if(o.assignedPartner!=null)
+            throw ApiException.conflict("Order has already been claimed by another partner");
+        if(!o.status.equals("WAITING_PARTNER_ASSIGNMENT"))
+            throw ApiException.conflict(
+                "Order is not waiting for a delivery partner (status "+o.status+")");
+        if(!p.active) throw ApiException.conflict("Delivery partner is inactive");
+        if(!p.online) throw ApiException.conflict(
+            "Go online before claiming an order");
+        linkIfNeeded(p,userId);
+        o.assignedPartner=p; o.assignedAt=Instant.now();
+        return transitionOrder(o,"PARTNER_ASSIGNED",
+            "Delivery partner claimed order: "+p.name);
+    }
+    /** Delivery-leg moves only, on orders assigned to me. DELIVERED is
+     *  not reachable here: it needs the OTP check in deliveryDeliver. */
+    @Transactional
+    public OrderView deliveryTransition(Long userId,String orderCode,StatusRequest req){
+        String to=requireToStatus(req);
+        if(!Set.of("PICKED_UP","ON_THE_WAY","NEARBY").contains(to))
+            throw ApiException.forbidden(
+                "Delivery partners cannot move orders to "+to);
+        DeliveryPartner p=requireDeliveryPartner(userId);
+        Order o=requireOrder(orderCode);
+        if(!isMine(p,o))
+            throw ApiException.forbidden("This order is not assigned to you");
+        return transitionOrder(o,to,"Delivery partner status update");
+    }
+    /**
+     * Complete delivery with the customer's OTP. Legal only from
+     * NEARBY, only on my assigned order. The OTP is verified
+     * server-side against tracking-service's stored code (see
+     * TrackingClient); a wrong code is 422 and changes nothing, an
+     * unverifiable code is 503. COD collection, the trip count, the
+     * profile hook and the notification come from the shared
+     * DELIVERED transition.
+     */
+    @Transactional
+    public OrderView deliveryDeliver(Long userId,String orderCode,DeliverRequest req){
+        String otp=req==null||req.otp()==null?"":req.otp().trim();
+        if(!otp.matches("[0-9]{4}"))
+            throw ApiException.validation("Enter the 4-digit delivery OTP",
+                Map.of("otp","4 digits"));
+        DeliveryPartner p=requireDeliveryPartner(userId);
+        Order o=requireOrder(orderCode);
+        if(!isMine(p,o))
+            throw ApiException.forbidden("This order is not assigned to you");
+        if(!o.status.equals("NEARBY"))
+            throw ApiException.conflict(
+                "Order can only be delivered from NEARBY (status "+o.status+")");
+        String expected=trackingClient.deliveryOtp(o.orderCode,o.userId);
+        boolean matches=java.security.MessageDigest.isEqual(
+            expected.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            otp.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if(!matches)
+            throw new ApiException(ErrorCode.UNPROCESSABLE,
+                "Incorrect delivery OTP. Ask the customer for the code shown in tracking.");
+        return transitionOrder(o,"DELIVERED","Delivered (OTP verified)");
+    }
+    private static String requireToStatus(StatusRequest req){
+        String to=req==null||isBlank(req.toStatus())?null
+            :req.toStatus().trim().toUpperCase(Locale.ROOT);
+        if(to==null) throw ApiException.validation("toStatus is required",
+            Map.of("toStatus","required"));
+        if(!FLOW.contains(to)&&!to.equals("CANCELLED"))
+            throw ApiException.validation("Unknown status: "+to,
+                Map.of("toStatus",to));
+        return to;
     }
     private Order requireOrder(String code){
         return orders.findByOrderCode(code)
