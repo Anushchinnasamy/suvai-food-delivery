@@ -107,6 +107,10 @@ export function saveSession(tokens: AuthTokens) {
   localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
+export function updateStoredUser(user: UserView) {
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
 export function clearSession() {
   clearApiCache();
   localStorage.removeItem(ACCESS_KEY);
@@ -211,9 +215,9 @@ function ttlFor(path: string): number {
 export function clearApiCache() { getCache.clear(); }
 
 function invalidateAfterMutation() {
-  for (const key of [...getCache.keys()]) {
-    if (!key.startsWith('/api/v1/catalog/')) getCache.delete(key);
-  }
+  // Clear everything, catalog included: admin CRUD changes restaurants
+  // and dishes, and customer screens must not serve the stale catalog.
+  getCache.clear();
 }
 
 function fetchAndStore<T>(path: string): Promise<T> {
