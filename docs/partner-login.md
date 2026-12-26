@@ -79,8 +79,19 @@ the role header alone). Non-admins get `403`.
   - Username: `^[a-z0-9._-]{3,40}$`, stored lowercase, unique
     (case-insensitive); duplicates get `409`.
   - Temporary password: minimum 8 characters (max 72).
-  - `restaurantId` is required for `RESTAURANT`, `riderId` for
-    `DELIVERY`; a link that does not match the role is stored as null.
+  - `restaurantId` is required for `RESTAURANT`. For `DELIVERY`,
+    `riderId` is optional: leave it out (admin UI: "Auto-create new
+    profile", the default) and a rider profile is auto-created in
+    order-service from the account name plus optional
+    `deliveryPhone`/`deliveryArea`/`deliveryVehicle` (defaults: mobile,
+    Chennai, Bike) and linked both ways. Selecting an existing profile
+    validates and links it instead. A link that does not match the role
+    is stored as null.
+  - Existing DELIVERY logins with no rider profile auto-create and link
+    one on first delivery dashboard load (idempotent, race-safe via a
+    unique `linked_user_id` index). The auth↔order internal endpoints
+    require the shared `INTERNAL_SERVICE_KEY` and are never routed by
+    the gateway.
   - Email/mobile are optional but must be valid and unique when given.
   - The account starts verified + enabled, `mustChangePassword: true`,
     temporary password expiring in 48 hours.
