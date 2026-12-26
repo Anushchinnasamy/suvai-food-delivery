@@ -41,7 +41,8 @@ public class PartnerController {
             String riderId,
             @Email String email,
             @Pattern(regexp = "^\\+?[0-9 ]{10,15}$",
-                    message = "Enter a valid mobile number") String mobile) {
+                    message = "Enter a valid mobile number") String mobile,
+            String deliveryPhone, String deliveryArea, String deliveryVehicle) {
     }
 
     public record ResetPasswordRequest(@NotBlank String temporaryPassword) {
@@ -87,7 +88,8 @@ public class PartnerController {
             @RequestHeader(value = CorrelationIds.HEADER, required = false) String correlationId) {
         return ApiResponse.ok(partners.createPartner(parseUserId(userId), request.name(),
                 request.username(), request.role(), request.temporaryPassword(),
-                request.restaurantId(), request.riderId(), request.email(), request.mobile()),
+                request.restaurantId(), request.riderId(), request.email(), request.mobile(),
+                request.deliveryPhone(), request.deliveryArea(), request.deliveryVehicle()),
                 cid(correlationId));
     }
 
