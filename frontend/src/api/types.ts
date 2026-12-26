@@ -114,7 +114,9 @@ export interface OrderView { id:number; orderCode:string; userId?:number; status
   items:OrderItemView[]; address:string; addressLabel:string|null; receiverName:string; receiverPhone:string;
   instructions:string|null; contactless:boolean; scheduledAt:string|null; couponCode:string|null;
   itemSubtotal:number; couponDiscount:number; deliveryFee:number; gst:number; platformFee:number; tip:number;
-  total:number; paymentMethod:string; paymentStatus:string; paymentRef:string|null; etaMinutes:number; createdAt:string;
+  total:number; paymentMethod:string; paymentStatus:string; paymentRef:string|null; etaMinutes:number;
+  originalEtaMinutes?:number; originalEtaAt?:string|null; etaAt?:string|null; etaUpdatedAt?:string|null;
+  delayed?:boolean; delayMinutes?:number; createdAt:string;
   paymentProvider?:string|null; razorpayKeyId?:string|null; razorpayOrderId?:string|null;
   amountPaise?:number; testMode?:boolean; deliveryPartner?:AssignedPartnerView|null; assignedAt?:string|null;
   events?: OrderEventView[]; }
@@ -135,7 +137,9 @@ export interface TrackingStep { status:string; label:string; state:'done'|'curre
 export interface PartnerView { name:string; rating:number; trips:number; vehicle:string; phone:string; }
 export interface TrackingView { orderCode:string; status:string; headline:string; restaurantName:string;
   restaurantId:number; address:string; receiverName:string; items:OrderItemView[]; total:number;
-  paymentMethod:string; paymentStatus:string; etaMinutes:number; distanceKm:number; totalDistanceKm:number;
+  paymentMethod:string; paymentStatus:string; etaMinutes:number; originalEtaMinutes?:number;
+  originalEtaAt?:string|null; etaAt?:string|null; etaUpdatedAt?:string|null; delayed?:boolean;
+  delayMinutes?:number; distanceKm:number; totalDistanceKm:number;
   progress:number; deliveryOtp:string; partner:PartnerView|null; timeline:TrackingStep[];
   cancellable:boolean; foodRating:number|null; partnerRating:number|null; ratingComment:string|null;
   tipAdded:number; orderCreatedAt:string; }
