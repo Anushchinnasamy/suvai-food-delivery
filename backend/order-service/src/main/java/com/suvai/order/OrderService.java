@@ -5,40 +5,72 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import java.time.Instant;
+import java.time.*;
 import java.util.*;
 @Service
 public class OrderService {
     public static final List<String> FLOW=List.of("PLACED","ACCEPTED","PREPARING","PARTNER_ASSIGNED",
         "PICKED_UP","ON_THE_WAY","NEARBY","DELIVERED");
+    /** Statuses that count as an in-flight (active) order. */
+    static final List<String> ACTIVE_STATUSES=FLOW.subList(0,FLOW.size()-1);
+    /** "Today" for admin stats is the Chennai calendar day. */
+    private static final ZoneId STATS_ZONE=ZoneId.of("Asia/Kolkata");
     public record CouponView(String code,String description,String discountType,int discountValue,
                              int minOrder,int maxDiscount,boolean eligible,int discount,String reason) {}
     public record ItemView(Long dishId,String name,boolean veg,int unitPrice,int addonTotal,List<String> addons,
                            String spiceLevel,String instructions,int quantity,int lineTotal) {}
     public record EventView(String fromStatus,String toStatus,String note,Instant createdAt) {}
+    /** Assigned delivery partner as shown on an order (null when unassigned). */
+    public record DeliveryPartnerSummary(Long id,String name,String phone,String area,String vehicle,
+                                         boolean online,double rating,int trips) {}
     public record OrderView(Long id,String orderCode,Long userId,String status,String restaurantName,Long restaurantId,
         List<ItemView> items,String address,String addressLabel,String receiverName,String receiverPhone,
         String instructions,boolean contactless,Instant scheduledAt,String couponCode,
         int itemSubtotal,int couponDiscount,int deliveryFee,int gst,int platformFee,int tip,int total,
         String paymentMethod,String paymentStatus,String paymentRef,int etaMinutes,
         Instant createdAt,List<EventView> events,String paymentProvider,
-        String razorpayKeyId,String razorpayOrderId,int amountPaise,boolean testMode) {}
+        String razorpayKeyId,String razorpayOrderId,int amountPaise,boolean testMode,
+        DeliveryPartnerSummary deliveryPartner,Instant assignedAt) {}
+    // ---- admin DTOs ----
+    public record DeliveryPartnerView(Long id,String name,String phone,String area,String vehicle,
+        boolean online,boolean active,Long linkedUserId,double rating,int trips,long activeOrderCount,
+        Instant createdAt,Instant updatedAt) {}
+    /** Editable partner fields; on update, null online/active/rating/trips keep the stored value. */
+    public record DeliveryPartnerRequest(String name,String phone,String area,String vehicle,
+        Boolean online,Boolean active,Long linkedUserId,Double rating,Integer trips) {}
+    public record TrendPoint(String date,long orders,long revenue) {}
+    public record StatusCount(String status,long count) {}
+    public record TopRestaurant(Long restaurantId,String restaurantName,long orders,long revenue) {}
+    public record CityOrders(String city,long orders) {}
+    public record PartnerWorkload(Long partnerId,String name,long activeOrders,
+                                  long deliveredOrders,boolean online) {}
+    public record VegSplit(String label,long items) {}
+    public record AdminStats(long orders,long ordersToday,long activeOrders,long deliveredOrders,
+        long cancelledOrders,long revenue,long deliveredRevenueToday,long unassignedActiveOrders,
+        long deliveryPartners,long onlineDeliveryPartners,
+        List<TrendPoint> trend,List<StatusCount> ordersByStatus,
+        List<TopRestaurant> topRestaurants,List<CityOrders> ordersByCity,
+        List<PartnerWorkload> partnerWorkload,List<VegSplit> vegSplit) {}
+    public record AdminStatusRequest(String toStatus) {}
+    public record AssignPartnerRequest(Long deliveryPartnerId) {}
     public record PlaceOrderRequest(String addressLabel,String flat,String street,String landmark,String city,
         String pinCode,String receiverName,String receiverPhone,String instructions,Boolean contactless,
         Instant scheduledAt,String couponCode,Integer tip,String paymentMethod,
         String upiId,String cardNumber,String bank) {}
 
     private final OrderRepository orders; private final CouponRepository coupons;
-    private final OrderStatusEventRepository events;
+    private final OrderStatusEventRepository events; private final DeliveryPartnerRepository partners;
     private final CartClient cartClient; private final PaymentClient paymentClient; private final WalletClient walletClient;
     private final NotificationClient notificationClient; private final ProfileClient profileClient;
     private final boolean progressionEnabled; private final long progressionSeconds;
     public OrderService(OrderRepository orders,CouponRepository coupons,OrderStatusEventRepository events,
+        DeliveryPartnerRepository partners,
         CartClient cartClient,PaymentClient paymentClient,WalletClient walletClient,
         NotificationClient notificationClient,ProfileClient profileClient,
         @Value("${suvai.order.demo-progression-enabled:true}") boolean progressionEnabled,
         @Value("${suvai.order.progression-interval-seconds:25}") long progressionSeconds){
-        this.orders=orders;this.coupons=coupons;this.events=events;this.cartClient=cartClient;
+        this.orders=orders;this.coupons=coupons;this.events=events;this.partners=partners;
+        this.cartClient=cartClient;
         this.paymentClient=paymentClient;this.walletClient=walletClient;
         this.notificationClient=notificationClient;this.profileClient=profileClient;
         this.progressionEnabled=progressionEnabled;this.progressionSeconds=progressionSeconds;
@@ -193,9 +225,22 @@ public class OrderService {
     }
     @Transactional
     public OrderView transition(Long userId,String orderCode,String to,String note){
-        Order o=requireOwned(userId,orderCode);
-        if(!isLegal(o.status,to))
+        return transitionOrder(requireOwned(userId,orderCode),to,note);
+    }
+    @Transactional
+    public OrderView cancel(Long userId,String orderCode){
+        return cancelOrder(requireOwned(userId,orderCode),"Cancelled by customer");
+    }
+    /**
+     * Shared legal next-step transition used by the customer advance endpoint
+     * and the admin status endpoint, so COD collection, the delivered
+     * profile hook and notifications behave identically. A move to
+     * CANCELLED goes through the refund path instead of a bare status flip.
+     */
+    private OrderView transitionOrder(Order o,String to,String note){
+        if(to==null||!isLegal(o.status,to))
             throw ApiException.conflict("Cannot move order from "+o.status+" to "+to);
+        if(to.equals("CANCELLED")) return cancelOrder(o,note==null?"Cancelled":note);
         String from=o.status; o.status=to; o.updatedAt=Instant.now();
         if(to.equals("DELIVERED")&&o.paymentStatus.equals("COD_PENDING")) o.paymentStatus="COD_COLLECTED";
         orders.save(o); events.save(new OrderStatusEvent(o,from,to,note));
@@ -203,9 +248,8 @@ public class OrderService {
         if(to.equals("DELIVERED")) profileClient.orderDelivered(o.userId,o.orderCode,o.total);
         return view(o,true);
     }
-    @Transactional
-    public OrderView cancel(Long userId,String orderCode){
-        Order o=requireOwned(userId,orderCode);
+    /** Shared cancellation: gateway/wallet refund, event, notification. */
+    private OrderView cancelOrder(Order o,String note){
         if(!isLegal(o.status,"CANCELLED"))
             throw ApiException.conflict("Order can no longer be cancelled (status "+o.status+")");
         if("PAID".equals(o.paymentStatus)){ paymentClient.refundByOrder(o.orderCode); o.paymentStatus="REFUNDED"; }
@@ -214,17 +258,24 @@ public class OrderService {
                 ?"WALLET_REFUNDED":"WALLET_REFUND_PENDING";
         else if(o.paymentStatus.startsWith("WALLET")) o.paymentStatus="WALLET_REFUNDED";
         String from=o.status; o.status="CANCELLED"; o.updatedAt=Instant.now();
-        orders.save(o); events.save(new OrderStatusEvent(o,from,"CANCELLED","Cancelled by customer"));
+        orders.save(o); events.save(new OrderStatusEvent(o,from,"CANCELLED",note));
         notifyStatus(o);
         return view(o,true);
     }
-    /** Demo progression: advance active orders one state per interval. Scheduled orders wait for their slot. */
+    /**
+     * Demo progression: advance active orders one state per interval.
+     * Scheduled orders wait for their slot. An order in PREPARING with no
+     * assigned delivery partner waits there for an admin to assign one
+     * (assigning moves it to PARTNER_ASSIGNED); assigned orders and every
+     * other step progress as before.
+     */
     @Scheduled(fixedDelayString="${suvai.order.progression-interval-seconds:25}000")
     @Transactional
     public void advanceActiveOrders(){
         if(!progressionEnabled) return;
         Instant now=Instant.now();
-        for(Order o:orders.findByStatusIn(FLOW.subList(0,FLOW.size()-1))){
+        for(Order o:orders.findByStatusIn(ACTIVE_STATUSES)){
+            if(o.status.equals("PREPARING")&&o.assignedPartner==null) continue;
             if(o.scheduledAt!=null&&o.scheduledAt.isAfter(now)&&o.status.equals("PLACED")) continue;
             if(o.updatedAt.plusSeconds(Math.max(5,progressionSeconds-5)).isAfter(now)) continue;
             String next=FLOW.get(FLOW.indexOf(o.status)+1);
@@ -234,6 +285,280 @@ public class OrderService {
             notifyStatus(o);
             if(next.equals("DELIVERED")) profileClient.orderDelivered(o.userId,o.orderCode,o.total);
         }
+    }
+    // ---- admin (role checked in the controller: X-User-Role == ADMIN) ----
+    @Transactional(readOnly=true)
+    public List<DeliveryPartnerView> listDeliveryPartners(String search){
+        Map<Long,Long> counts=activeOrderCounts();
+        return partners.findAll().stream()
+            .filter(p->matches(search,p.name,p.phone,p.area,p.vehicle))
+            .sorted(Comparator.comparing((DeliveryPartner p)->p.name.toLowerCase(Locale.ROOT)))
+            .map(p->partnerView(p,counts)).toList();
+    }
+    @Transactional
+    public DeliveryPartnerView createDeliveryPartner(DeliveryPartnerRequest req){
+        DeliveryPartner p=new DeliveryPartner();
+        applyPartner(p,req,true);
+        return partnerView(partners.save(p),activeOrderCounts());
+    }
+    @Transactional
+    public DeliveryPartnerView updateDeliveryPartner(Long id,DeliveryPartnerRequest req){
+        DeliveryPartner p=requirePartner(id);
+        applyPartner(p,req,false);
+        return partnerView(partners.save(p),activeOrderCounts());
+    }
+    /** DELETE deactivates: the row (and its order history) is kept. */
+    @Transactional
+    public DeliveryPartnerView deactivateDeliveryPartner(Long id){
+        DeliveryPartner p=requirePartner(id);
+        p.active=false; p.online=false; p.updatedAt=Instant.now();
+        return partnerView(partners.save(p),activeOrderCounts());
+    }
+    private DeliveryPartner requirePartner(Long id){
+        return partners.findById(id)
+            .orElseThrow(()->ApiException.notFound("Delivery partner",id));
+    }
+    private void applyPartner(DeliveryPartner p,DeliveryPartnerRequest req,boolean creating){
+        Map<String,String> errors=new LinkedHashMap<>();
+        if(req==null) throw ApiException.validation("Delivery partner details are required",Map.of());
+        if(isBlank(req.name())) errors.put("name","required");
+        else if(req.name().trim().length()>120) errors.put("name","max 120 characters");
+        if(isBlank(req.phone())) errors.put("phone","required");
+        else if(req.phone().trim().length()>20) errors.put("phone","max 20 characters");
+        if(isBlank(req.area())) errors.put("area","required");
+        else if(req.area().trim().length()>120) errors.put("area","max 120 characters");
+        if(req.vehicle()!=null&&req.vehicle().trim().length()>120)
+            errors.put("vehicle","max 120 characters");
+        if(req.rating()!=null&&(!Double.isFinite(req.rating())||req.rating()<0||req.rating()>5))
+            errors.put("rating","must be between 0 and 5");
+        if(req.trips()!=null&&req.trips()<0) errors.put("trips","must be 0 or more");
+        if(!errors.isEmpty())
+            throw ApiException.validation("Please fix the highlighted fields",errors);
+        p.name=req.name().trim(); p.phone=req.phone().trim(); p.area=req.area().trim();
+        p.vehicle=isBlank(req.vehicle())?null:req.vehicle().trim();
+        p.linkedUserId=req.linkedUserId();
+        p.online=req.online()!=null?req.online():(creating?false:p.online);
+        p.active=req.active()!=null?req.active():(creating?true:p.active);
+        if(!p.active) p.online=false; // an inactive partner is never online
+        p.rating=req.rating()!=null?req.rating():(creating?0:p.rating);
+        p.trips=req.trips()!=null?req.trips():(creating?0:p.trips);
+        p.updatedAt=Instant.now();
+    }
+    private DeliveryPartnerView partnerView(DeliveryPartner p,Map<Long,Long> counts){
+        return new DeliveryPartnerView(p.id,p.name,p.phone,p.area,p.vehicle,p.online,p.active,
+            p.linkedUserId,p.rating,p.trips,counts.getOrDefault(p.id,0L),p.createdAt,p.updatedAt);
+    }
+    private Map<Long,Long> activeOrderCounts(){
+        Map<Long,Long> counts=new HashMap<>();
+        for(Order o:orders.findByStatusIn(ACTIVE_STATUSES))
+            if(o.assignedPartner!=null&&o.assignedPartner.id!=null)
+                counts.merge(o.assignedPartner.id,1L,Long::sum);
+        return counts;
+    }
+    /** All orders, newest first; search matches code/restaurant/receiver/phone. */
+    @Transactional(readOnly=true)
+    public List<OrderView> adminOrders(String search,String status){
+        String wanted=isBlank(status)?null:status.trim().toUpperCase(Locale.ROOT);
+        return orders.findAll().stream()
+            .filter(o->wanted==null||wanted.equals(o.status))
+            .filter(o->matches(search,o.orderCode,o.restaurantName,o.receiverName,o.receiverPhone))
+            .sorted(OrderService::newestFirst)
+            .map(o->view(o,false)).toList();
+    }
+    private static int newestFirst(Order a,Order b){
+        if(a.createdAt==null&&b.createdAt==null) return 0;
+        if(a.createdAt==null) return 1;
+        if(b.createdAt==null) return -1;
+        return b.createdAt.compareTo(a.createdAt);
+    }
+    /**
+     * Headline revenue counts DELIVERED orders only (deliveredRevenueToday
+     * by the delivery-day updatedAt); deliveryPartners counts active
+     * partners. Chart aggregations use Asia/Kolkata calendar days:
+     * trend covers the last 14 days including today, zero-filled, where
+     * orders counts every order created that day and revenue sums the
+     * total of placed orders that day (excluding CANCELLED and
+     * PAYMENT_PENDING). topRestaurants / ordersByCity / vegSplit likewise
+     * count placed orders only; ordersByStatus counts every order and is
+     * zero-filled for all known statuses. Orders carry no area, so the
+     * geographic split is honestly ordersByCity (blank city = "Unknown").
+     */
+    @Transactional(readOnly=true)
+    public AdminStats adminStats(){
+        List<Order> all=orders.findAll();
+        LocalDate today=LocalDate.now(STATS_ZONE);
+        long ordersToday=0,active=0,delivered=0,cancelled=0,revenue=0,
+            deliveredRevenueToday=0,unassignedActive=0;
+        Map<LocalDate,long[]> trendByDay=new HashMap<>(); // [orders, revenue]
+        Map<String,Long> byStatus=new LinkedHashMap<>();
+        for(String s:FLOW) byStatus.put(s,0L);
+        byStatus.put("CANCELLED",0L); byStatus.put("PAYMENT_PENDING",0L);
+        Map<Long,long[]> byRestaurant=new HashMap<>(); // [orders, revenue]
+        Map<Long,String> restaurantNames=new HashMap<>();
+        Map<String,Long> byCity=new HashMap<>();
+        Map<Long,long[]> byPartner=new HashMap<>(); // [active, delivered]
+        long vegItems=0,nonVegItems=0;
+        // Newest first so a restaurant's current name wins in topRestaurants.
+        List<Order> newestFirst=new ArrayList<>(all);
+        newestFirst.sort(OrderService::newestFirst);
+        for(Order o:newestFirst){
+            boolean placed=isPlaced(o);
+            if(isToday(o.createdAt,today)) ordersToday++;
+            if(ACTIVE_STATUSES.contains(o.status)){
+                active++;
+                if(o.assignedPartner==null) unassignedActive++;
+            }
+            if(o.status.equals("DELIVERED")){
+                delivered++; revenue+=o.total;
+                if(isToday(o.updatedAt!=null?o.updatedAt:o.createdAt,today))
+                    deliveredRevenueToday+=o.total;
+            }
+            if(o.status.equals("CANCELLED")) cancelled++;
+            byStatus.merge(o.status,1L,Long::sum);
+            if(o.createdAt!=null){
+                long[] day=trendByDay.computeIfAbsent(
+                    LocalDate.ofInstant(o.createdAt,STATS_ZONE),d->new long[2]);
+                day[0]++;
+                if(placed) day[1]+=o.total;
+            }
+            if(o.assignedPartner!=null&&o.assignedPartner.id!=null){
+                long[] workload=byPartner.computeIfAbsent(
+                    o.assignedPartner.id,id->new long[2]);
+                if(ACTIVE_STATUSES.contains(o.status)) workload[0]++;
+                if(o.status.equals("DELIVERED")) workload[1]++;
+            }
+            if(!placed) continue;
+            long[] restaurant=byRestaurant.computeIfAbsent(
+                o.restaurantId,id->new long[2]);
+            restaurant[0]++; restaurant[1]+=o.total;
+            restaurantNames.putIfAbsent(o.restaurantId,o.restaurantName);
+            byCity.merge(isBlank(o.city)?"Unknown":o.city.trim(),1L,Long::sum);
+            for(OrderItem item:o.items)
+                if(item.veg) vegItems+=item.quantity; else nonVegItems+=item.quantity;
+        }
+        List<TrendPoint> trend=new ArrayList<>();
+        for(int i=13;i>=0;i--){
+            LocalDate date=today.minusDays(i);
+            long[] day=trendByDay.getOrDefault(date,new long[2]);
+            trend.add(new TrendPoint(date.toString(),day[0],day[1]));
+        }
+        List<StatusCount> ordersByStatus=byStatus.entrySet().stream()
+            .map(e->new StatusCount(e.getKey(),e.getValue())).toList();
+        List<TopRestaurant> topRestaurants=byRestaurant.entrySet().stream()
+            .map(e->new TopRestaurant(e.getKey(),restaurantNames.get(e.getKey()),
+                e.getValue()[0],e.getValue()[1]))
+            .sorted(Comparator.comparingLong(TopRestaurant::orders).reversed()
+                .thenComparing(Comparator.comparingLong(TopRestaurant::revenue).reversed())
+                .thenComparing(TopRestaurant::restaurantName,
+                    Comparator.nullsLast(Comparator.<String>naturalOrder())))
+            .limit(6).toList();
+        List<CityOrders> ordersByCity=byCity.entrySet().stream()
+            .map(e->new CityOrders(e.getKey(),e.getValue()))
+            .sorted(Comparator.comparingLong(CityOrders::orders).reversed()
+                .thenComparing(CityOrders::city)).toList();
+        long partnerCount=0,onlinePartners=0;
+        List<PartnerWorkload> partnerWorkload=new ArrayList<>();
+        for(DeliveryPartner p:partners.findAll()){
+            if(!p.active) continue;
+            partnerCount++; if(p.online) onlinePartners++;
+            long[] workload=byPartner.getOrDefault(p.id,new long[2]);
+            partnerWorkload.add(new PartnerWorkload(p.id,p.name,
+                workload[0],workload[1],p.online));
+        }
+        partnerWorkload.sort(Comparator
+            .comparingLong(PartnerWorkload::activeOrders).reversed()
+            .thenComparing(PartnerWorkload::name,
+                Comparator.nullsLast(Comparator.<String>naturalOrder())));
+        return new AdminStats(all.size(),ordersToday,active,delivered,cancelled,revenue,
+            deliveredRevenueToday,unassignedActive,partnerCount,onlinePartners,
+            trend,ordersByStatus,topRestaurants,ordersByCity,partnerWorkload,
+            List.of(new VegSplit("Veg",vegItems),new VegSplit("Non-veg",nonVegItems)));
+    }
+    /** A real placed order: not cancelled and not still awaiting payment. */
+    private static boolean isPlaced(Order o){
+        return !o.status.equals("CANCELLED")&&!o.status.equals("PAYMENT_PENDING");
+    }
+    private static boolean isToday(Instant at,LocalDate today){
+        return at!=null&&LocalDate.ofInstant(at,STATS_ZONE).equals(today);
+    }
+    /** Admin status move: same legality and side effects as the customer paths. */
+    @Transactional
+    public OrderView adminTransition(String orderCode,AdminStatusRequest req){
+        String to=req==null||isBlank(req.toStatus())?null
+            :req.toStatus().trim().toUpperCase(Locale.ROOT);
+        if(to==null) throw ApiException.validation("toStatus is required",
+            Map.of("toStatus","required"));
+        Order o=requireOrder(orderCode);
+        return to.equals("CANCELLED")?cancelOrder(o,"Cancelled by admin")
+            :transitionOrder(o,to,"Admin status update");
+    }
+    /**
+     * Assign (or reassign) an active, online partner. From PREPARING this
+     * also moves the order to PARTNER_ASSIGNED with event + notification;
+     * earlier/later statuses keep their status and only record the event.
+     */
+    @Transactional
+    public OrderView assignDeliveryPartner(String orderCode,AssignPartnerRequest req){
+        if(req==null||req.deliveryPartnerId()==null)
+            throw ApiException.validation("deliveryPartnerId is required",
+                Map.of("deliveryPartnerId","required"));
+        Order o=requireOrder(orderCode);
+        if(o.status.equals("DELIVERED")||o.status.equals("CANCELLED")
+                ||o.status.equals("PAYMENT_PENDING"))
+            throw ApiException.conflict(
+                "Cannot assign a delivery partner to a "+o.status+" order");
+        DeliveryPartner p=requirePartner(req.deliveryPartnerId());
+        if(!p.active) throw ApiException.conflict("Delivery partner is inactive");
+        if(!p.online) throw ApiException.conflict("Delivery partner is offline");
+        boolean reassign=o.assignedPartner!=null
+            &&!Objects.equals(o.assignedPartner.id,p.id);
+        o.assignedPartner=p; o.assignedAt=Instant.now(); o.updatedAt=Instant.now();
+        String note=(reassign?"Delivery partner reassigned: ":"Delivery partner assigned: ")+p.name;
+        if(o.status.equals("PREPARING")){
+            o.status="PARTNER_ASSIGNED";
+            orders.save(o);
+            events.save(new OrderStatusEvent(o,"PREPARING","PARTNER_ASSIGNED",note));
+            notifyStatus(o);
+        }else{
+            orders.save(o);
+            events.save(new OrderStatusEvent(o,o.status,o.status,note));
+        }
+        return view(o,true);
+    }
+    /** Unassign is only possible before pickup; PARTNER_ASSIGNED reverts to PREPARING. */
+    @Transactional
+    public OrderView unassignDeliveryPartner(String orderCode){
+        Order o=requireOrder(orderCode);
+        if(!List.of("PLACED","ACCEPTED","PREPARING","PARTNER_ASSIGNED").contains(o.status))
+            throw ApiException.conflict("Delivery partner can no longer be unassigned"
+                +" (status "+o.status+")");
+        if(o.assignedPartner==null&&!o.status.equals("PARTNER_ASSIGNED"))
+            throw ApiException.conflict("Order has no assigned delivery partner");
+        String previous=o.assignedPartner==null?null:o.assignedPartner.name;
+        String note="Delivery partner unassigned"+(previous==null?"":": "+previous);
+        o.assignedPartner=null; o.assignedAt=null; o.updatedAt=Instant.now();
+        if(o.status.equals("PARTNER_ASSIGNED")){
+            o.status="PREPARING";
+            orders.save(o);
+            events.save(new OrderStatusEvent(o,"PARTNER_ASSIGNED","PREPARING",note));
+            notifyStatus(o);
+        }else{
+            orders.save(o);
+            events.save(new OrderStatusEvent(o,o.status,o.status,note));
+        }
+        return view(o,true);
+    }
+    private Order requireOrder(String code){
+        return orders.findByOrderCode(code)
+            .orElseThrow(()->ApiException.notFound("Order",code));
+    }
+    private static boolean isBlank(String s){ return s==null||s.isBlank(); }
+    private static boolean matches(String search,String... fields){
+        if(isBlank(search)) return true;
+        String needle=search.trim().toLowerCase(Locale.ROOT);
+        for(String f:fields)
+            if(f!=null&&f.toLowerCase(Locale.ROOT).contains(needle)) return true;
+        return false;
     }
     // ---- reads ----
     @Transactional(readOnly=true)
@@ -305,6 +630,11 @@ public class OrderService {
             o.paymentMethod,o.paymentStatus,o.paymentRef,o.etaMinutes,o.createdAt,ev,
             pay==null?null:pay.provider(),pay==null?null:pay.razorpayKeyId(),
             pay==null?null:pay.razorpayOrderId(),pay==null?o.total*100:pay.amountPaise(),
-            pay!=null&&pay.testMode());
+            pay!=null&&pay.testMode(),
+            o.assignedPartner==null?null:new DeliveryPartnerSummary(o.assignedPartner.id,
+                o.assignedPartner.name,o.assignedPartner.phone,o.assignedPartner.area,
+                o.assignedPartner.vehicle,o.assignedPartner.online,o.assignedPartner.rating,
+                o.assignedPartner.trips),
+            o.assignedAt);
     }
 }
