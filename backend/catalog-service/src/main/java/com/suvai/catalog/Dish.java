@@ -33,6 +33,13 @@ public class Dish {
     @Column(nullable = false)
     private boolean bestseller;
 
+    /**
+     * Admin soft-deactivate flag (V4). Unavailable dishes are hidden
+     * from menus and the dish feed and report closed to cart pricing.
+     */
+    @Column(name = "available", nullable = false)
+    private boolean available = true;
+
     @Column(precision = 2, scale = 1)
     private BigDecimal rating;
 
@@ -106,6 +113,7 @@ public class Dish {
     public int getPrice() { return price; }
     public boolean isVeg() { return veg; }
     public boolean isBestseller() { return bestseller; }
+    public boolean isAvailable() { return available; }
     public BigDecimal getRating() { return rating; }
     public String getImageUrl() { return imageUrl; }
     public String getMealTags() { return mealTags; }
@@ -133,6 +141,18 @@ public class Dish {
         setNutrition(estimate.calories(), estimate.proteinGrams(), estimate.carbsGrams(),
                 estimate.kidsFriendly(), estimate.diabeticFriendly());
     }
+
+    // Setters for catalog admin edits (CatalogAdminService validates
+    // before applying; entities stay dumb).
+    public void setRestaurant(Restaurant restaurant) { this.restaurant = restaurant; }
+    public void setCategory(String category) { this.category = category; }
+    public void setName(String name) { this.name = name; }
+    public void setDescription(String description) { this.description = description; }
+    public void setPrice(int price) { this.price = price; }
+    public void setVeg(boolean veg) { this.veg = veg; }
+    public void setBestseller(boolean bestseller) { this.bestseller = bestseller; }
+    public void setRating(BigDecimal rating) { this.rating = rating; }
+    public void setAvailable(boolean available) { this.available = available; }
 
     public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
 
