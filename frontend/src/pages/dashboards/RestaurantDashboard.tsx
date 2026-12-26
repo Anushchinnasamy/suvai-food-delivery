@@ -47,11 +47,12 @@ function startOfWeek(): Date {
 const sumSubtotal = (list: OrderView[]) =>
   list.filter((o) => o.status !== 'CANCELLED').reduce((acc, o) => acc + o.itemSubtotal, 0);
 
-export function RestaurantDashboard({ user, onBack, onSwitch, onLogin }: {
+export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout }: {
   user: UserView | null;
   onBack: () => void;
   onSwitch: (k: DashboardKind) => void;
   onLogin: () => void;
+  onLogout?: () => void;
 }) {
   const catalog = useCatalog();
   const ordersState = useOrders(!!user);
@@ -236,6 +237,7 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin }: {
       onBack={onBack}
       onSwitch={onSwitch}
       onLogin={onLogin}
+      onLogout={onLogout}
     >
       <Section
         title="Your restaurant"
