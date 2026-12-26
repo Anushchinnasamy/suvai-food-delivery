@@ -4,6 +4,7 @@ import com.suvai.common.api.ApiResponse;
 import com.suvai.common.correlation.CorrelationIds;
 import com.suvai.common.error.ApiException;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Value;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -44,9 +45,14 @@ public class AuthController {
     }
 
     private final AuthService auth;
+    private final PartnerAccountService partners;
+    private final String internalServiceKey;
 
-    public AuthController(AuthService auth) {
+    public AuthController(AuthService auth, PartnerAccountService partners,
+                          @Value("${suvai.internal.service-key:}") String internalServiceKey) {
         this.auth = auth;
+        this.partners = partners;
+        this.internalServiceKey = internalServiceKey == null ? "" : internalServiceKey.trim();
     }
 
     @PostMapping("/register")
@@ -125,6 +131,38 @@ public class AuthController {
         return ApiResponse.ok(auth.updateInternalUser(id,
                 request == null ? null : request.name(),
                 request == null ? null : request.email()), cid(correlationId));
+    }
+
+    public record RiderLinkRequest(String riderId, Boolean replaceStale) {
+    }
+
+    /**
+     * Service-to-service rider-link backfill from order-service (first
+     * delivery dashboard load auto-creates the profile there). Requires
+     * the shared internal service key; never routed by the gateway.
+     */
+    @PutMapping("/internal/users/{id}/rider-link")
+    public ApiResponse<java.util.Map<String, String>> internalRiderLink(
+            @PathVariable Long id,
+            @RequestBody(required = false) RiderLinkRequest request,
+            @RequestHeader(value = CorrelationIds.INTERNAL_SERVICE_KEY_HEADER,
+                    required = false) String serviceKey,
+            @RequestHeader(value = CorrelationIds.HEADER, required = false) String correlationId) {
+        requireInternalKey(serviceKey);
+        String riderId = partners.linkRiderInternal(id,
+                request == null ? null : request.riderId(),
+                request != null && Boolean.TRUE.equals(request.replaceStale()));
+        return ApiResponse.ok(java.util.Map.of("riderId", riderId), cid(correlationId));
+    }
+
+    private void requireInternalKey(String presented) {
+        boolean ok = !internalServiceKey.isBlank() && presented != null
+                && java.security.MessageDigest.isEqual(
+                        internalServiceKey.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        presented.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (!ok) {
+            throw ApiException.unauthorized("Internal service key required");
+        }
     }
 
     @GetMapping("/internal/by-referral-code/{code}")
