@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiClientError } from '../api/client';
+import { api, apiUrl, ApiClientError } from '../api/client';
 import type { TrackingView } from '../api/types';
 import { BottomNav, type NavTab } from '../components/BottomNav';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageLoader, SuvaiSpinner } from '../components/Spinner';
 import { KitchenAnimation } from '../components/KitchenAnimation';
 import { useAutoDismiss } from '../hooks/useAutoDismiss';
+import { liveEta, fmtEtaTime } from '../utils/eta';
 
 /**
  * Live tracking (Model 1 design): styled route visual with restaurant /
@@ -33,6 +34,12 @@ export function TrackingScreen({ orderCode, onBack, onNavigate, onReorder }: {
   const [showHelp, setShowHelp] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
   const lastStatus = useRef<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  // Tick so the ETA countdown/revised arrival updates between polls.
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(t);
+  }, []);
 
   function apply(v: TrackingView) {
     if (lastStatus.current && lastStatus.current !== v.status) setToast(`🔔 ${v.headline}`);
@@ -59,7 +66,7 @@ export function TrackingScreen({ orderCode, onBack, onNavigate, onReorder }: {
       if (!first || first.status === 'DELIVERED' || first.status === 'CANCELLED') return;
       try {
         const token = localStorage.getItem('suvai.accessToken');
-        const res = await fetch(`/api/v1/tracking/orders/${orderCode}/stream`, {
+        const res = await fetch(apiUrl(`/api/v1/tracking/orders/${orderCode}/stream`), {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!res.ok || !res.body) throw new Error('stream unavailable');
@@ -199,12 +206,29 @@ export function TrackingScreen({ orderCode, onBack, onNavigate, onReorder }: {
         {!cancelledOrder && (
           <section className="flex items-center justify-between rounded-card bg-suvai-surface px-5 py-4 shadow-card">
             <div>
-              <div key={track.etaMinutes} className="animate-pop text-2xl font-extrabold">
-                {delivered ? 'Delivered' : `${track.etaMinutes} mins`}
-              </div>
-              <div className="text-xs font-semibold text-suvai-muted">
-                {delivered ? 'Enjoy your meal!' : 'estimated arrival'}
-              </div>
+              {(() => {
+                const eta = liveEta(track, now);
+                return (<>
+                  <div key={eta.etaMinutes} className="animate-pop text-2xl font-extrabold">
+                    {delivered ? 'Delivered' : `${eta.etaMinutes} mins`}
+                  </div>
+                  <div className="text-xs font-semibold text-suvai-muted">
+                    {delivered ? 'Enjoy your meal!'
+                      : `${eta.delayed ? 'revised arrival' : 'arriving'} by ${fmtEtaTime(eta.etaAt)}`}
+                  </div>
+                  {!delivered && eta.delayed && (
+                    <div className="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
+                      Delayed by {eta.delayMinutes} min
+                      {eta.originalEtaAt ? ` · originally ${fmtEtaTime(eta.originalEtaAt)}` : ''}
+                    </div>
+                  )}
+                  {!delivered && track.status === 'WAITING_PARTNER_ASSIGNMENT' && (
+                    <div className="mt-1 text-[11px] font-semibold text-suvai-muted">
+                      ETA updates until a partner is assigned
+                    </div>
+                  )}
+                </>);
+              })()}
             </div>
             <div className="text-right">
               <div className="text-2xl font-extrabold">{delivered ? '0' : track.distanceKm} km</div>
