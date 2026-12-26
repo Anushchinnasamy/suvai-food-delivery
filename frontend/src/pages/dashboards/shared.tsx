@@ -106,7 +106,7 @@ const TABS: { kind: DashboardKind; label: string }[] = [
   { kind: 'delivery', label: 'Delivery' },
 ];
 
-export function DashboardShell({ kind, title, script, subtitle, user, requiredRole, onBack, onSwitch, onLogin, onLogout, sections, children }: {
+export function DashboardShell({ kind, title, script, subtitle, user, requiredRole, onBack, onSwitch, onLogin, onLogout, sections, activeSection, onSectionSelect, children }: {
   kind: DashboardKind;
   title: string;
   script: string;
@@ -120,6 +120,9 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
   onLogout?: () => void;
   /** In-dashboard section anchors (admin shell navigation). */
   sections?: { id: string; label: string }[];
+  /** When set with onSectionSelect, section buttons act as tabs. */
+  activeSection?: string;
+  onSectionSelect?: (id: string) => void;
   children: ReactNode;
 }) {
   const roleOk = !!user && dashboardKindForRole(user.role) === kind;
@@ -161,11 +164,17 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
           <h1 className="mt-1 font-display text-3xl font-extrabold sm:text-4xl">{title}</h1>
           <p className="mt-1.5 max-w-2xl text-sm text-[#FFF3E2]/85 sm:text-base">{subtitle}</p>
           {isolated && sections && sections.length > 0 ? (
-            <nav aria-label={`${shellName} sections`} className="mt-5 flex flex-wrap gap-2">
+            <nav aria-label={`${shellName} sections`} className="mt-5 flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap">
               {sections.map((s) => (
                 <button key={s.id}
-                  onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  className="rounded-full bg-white/10 px-4 py-2 font-display text-sm font-bold text-[#FFF3E2] transition hover:bg-white/20 active:scale-95">
+                  aria-current={activeSection === s.id ? 'page' : undefined}
+                  onClick={() => onSectionSelect
+                    ? onSectionSelect(s.id)
+                    : document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2 font-display text-sm font-bold transition active:scale-95 ${
+                    activeSection === s.id
+                      ? 'bg-[#FFF3E2] text-[#124A2A] shadow-card'
+                      : 'bg-white/10 text-[#FFF3E2] hover:bg-white/20'}`}>
                   {s.label}
                 </button>
               ))}
@@ -174,7 +183,7 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
           <nav aria-label="Dashboards" className="mt-5 flex flex-wrap gap-2">
             {TABS.map((t) => (
               <button key={t.kind} onClick={() => onSwitch(t.kind)} aria-current={t.kind === kind ? 'page' : undefined}
-                className={`rounded-full px-4 py-2 font-display text-sm font-bold transition active:scale-95 ${
+                className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2 font-display text-sm font-bold transition active:scale-95 ${
                   t.kind === kind ? 'bg-[#FFF3E2] text-[#124A2A] shadow-card' : 'bg-white/10 text-[#FFF3E2] hover:bg-white/20'}`}>
                 {t.label}
               </button>
