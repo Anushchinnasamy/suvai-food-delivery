@@ -10,6 +10,7 @@
  * server role-checks every admin endpoint.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   api, apiUrl, API_BASE, saveSession, updateStoredUser,
   type AuthTokens, type PartnerAccount, type UserView,
@@ -119,11 +120,26 @@ function FormModal({ title, fields, initial, submitLabel, busy, error, onSubmit,
   const [values, setValues] = useState<FormValues>(initial);
   const set = (key: string, value: string | boolean) =>
     setValues((prev) => ({ ...prev, [key]: value }));
-  return (
-    <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
-      role="dialog" aria-modal="true" aria-label={title}>
+  /* Portalled to <body>: the dashboard renders inside .animate-screen,
+   * whose retained transform makes `fixed` anchor to the full page
+   * height — the backdrop dimmed the screen while the form sat
+   * offscreen at the page end. Same fix as BottomNav. */
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+  return createPortal(
+    <div className="fixed inset-0 z-[200] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
+      role="dialog" aria-modal="true" aria-label={title}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <form
-        className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-suvai-surface p-5 shadow-card sm:rounded-card"
+        className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-t-3xl bg-suvai-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-suvai-ink shadow-card sm:rounded-card sm:pb-5"
         onSubmit={(e) => { e.preventDefault(); onSubmit(values); }}
       >
         <div className="flex items-start justify-between gap-3">
@@ -174,7 +190,8 @@ function FormModal({ title, fields, initial, submitLabel, busy, error, onSubmit,
           <ActionButton tone="ghost" onClick={onClose}>Cancel</ActionButton>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
