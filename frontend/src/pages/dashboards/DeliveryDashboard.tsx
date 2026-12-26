@@ -247,6 +247,13 @@ export function DeliveryDashboard({ user, onBack, onSwitch, onLogin }: {
       onLogin={onLogin}
     >
       <Notice text={notice} />
+      {user?.riderId != null && user.riderId !== '' && (
+        <p className="text-sm text-suvai-muted">
+          Signed in as rider{' '}
+          <b className="text-suvai-ink">#{user.riderId}</b>
+          {user.username ? <> · <b className="text-suvai-ink">@{user.username}</b></> : null}
+        </p>
+      )}
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card border border-[#E5B7AE] bg-[#FDF1EF] p-4 text-sm font-semibold text-[#9C2B1B] shadow-card">
           <p className="min-w-0 flex-1">{error}</p>
