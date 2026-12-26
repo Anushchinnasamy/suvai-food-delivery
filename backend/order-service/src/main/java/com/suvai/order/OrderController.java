@@ -7,7 +7,22 @@ import java.util.*;
 @RestController
 public class OrderController {
     private final OrderService service;
-    public OrderController(OrderService s){this.service=s;}
+    private final String internalServiceKey;
+    @org.springframework.beans.factory.annotation.Autowired
+    public OrderController(OrderService s,
+            @org.springframework.beans.factory.annotation.Value(
+                "${suvai.internal.service-key:}") String internalServiceKey){
+        this.service=s;
+        this.internalServiceKey=internalServiceKey==null?"":internalServiceKey.trim(); }
+    /** Test constructor. */
+    OrderController(OrderService s){ this(s,"test-internal-key"); }
+    private void requireInternalKey(String presented){
+        boolean ok=!internalServiceKey.isBlank()&&presented!=null
+            &&java.security.MessageDigest.isEqual(
+                internalServiceKey.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                presented.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if(!ok) throw ApiException.unauthorized("Internal service key required");
+    }
     private static Long user(String h){ if(h==null||h.isBlank()) throw ApiException.unauthorized("Login required");
         try{return Long.parseLong(h);}catch(NumberFormatException e){throw ApiException.unauthorized("Invalid user");} }
     private static String cid(String c){return CorrelationIds.sanitizeOrGenerate(c);}
@@ -219,6 +234,18 @@ public class OrderController {
         @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
         return ApiResponse.ok(service.deliveryDeliver(
             requirePartner(u,role,"DELIVERY"),code,req),cid(c)); }
+    /**
+     * Service-to-service (auth-service admin creation): ensure/auto-create
+     * the rider profile for a DELIVERY account. Internal service key
+     * required; the gateway never routes /internal/ paths.
+     */
+    @PostMapping("/api/v1/orders/internal/delivery-profiles/ensure")
+    public ApiResponse<OrderService.EnsuredDeliveryProfile> ensureDeliveryProfile(
+        @RequestHeader(value=CorrelationIds.INTERNAL_SERVICE_KEY_HEADER,required=false) String key,
+        @RequestBody(required=false) OrderService.EnsureDeliveryProfileRequest req,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        requireInternalKey(key);
+        return ApiResponse.ok(service.ensureDeliveryProfile(req),cid(c)); }
     /** Service-to-service read for tracking-service sync. */
     @GetMapping("/api/v1/orders/internal/{code}")
     public ApiResponse<OrderService.OrderView> getInternal(@PathVariable String code,
