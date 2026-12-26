@@ -2,17 +2,18 @@
  * Admin dashboard: catalog overview, order oversight and service
  * health for the Suvai platform. Catalog figures come from the public
  * catalog API; order figures cover the orders visible to the signed-in
- * account (GET /api/v1/orders). There is no user-directory endpoint in
- * the current API, so that section says so plainly instead of showing
- * invented data.
+ * account (GET /api/v1/orders). Partner accounts (restaurant,
+ * delivery, admin) are managed through /api/v1/auth/admin/partners;
+ * there is no customer-directory endpoint yet, so that section says
+ * so plainly instead of showing invented data.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, apiUrl, API_BASE, type UserView } from '../../api/client';
-import { ACTIVE_STATUSES, type DishCardView, type PageResponse } from '../../api/types';
+import { api, apiUrl, API_BASE, type PartnerAccount, type UserView } from '../../api/client';
+import { ACTIVE_STATUSES, type DishCardView, type PageResponse, type RestaurantView } from '../../api/types';
 import {
   DashboardShell, StatGrid, StatCard, Section, EmptyState, LoadingRows,
-  OrderCard, Notice, RefreshButton, useOrders, useCatalog,
-  money, isToday, errText, type DashboardKind,
+  OrderCard, Notice, RefreshButton, ActionButton, useOrders, useCatalog,
+  money, isToday, timeLabel, errText, type DashboardKind,
 } from './shared';
 
 type OrderFilter = 'ALL' | 'ACTIVE' | 'DELIVERED' | 'CANCELLED';
@@ -369,10 +370,14 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
         )}
       </Section>
 
-      <Section title="Users">
+      {user?.role === 'ADMIN' && (
+        <PartnerAccountsSection restaurants={catalog.restaurants} />
+      )}
+
+      <Section title="Customers">
         <EmptyState
-          title="User directory is not exposed by the current API"
-          body="There is no endpoint yet for listing customer, restaurant or delivery accounts, so no user figures are shown here. This section will light up once that API exists."
+          title="Customer directory is not exposed by the current API"
+          body="There is no endpoint yet for listing customer accounts, so no customer figures are shown here. Partner accounts are managed in the section above."
         />
       </Section>
 
@@ -422,5 +427,394 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
         </ul>
       </Section>
     </DashboardShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Partner accounts: restaurant / delivery / admin logins issued by    */
+/* Suvai. Admins create accounts with a temporary password; the        */
+/* partner must replace it at first sign-in.                           */
+/* ------------------------------------------------------------------ */
+
+type PartnerRole = 'RESTAURANT' | 'DELIVERY' | 'ADMIN';
+
+const PARTNER_ROLES: { key: PartnerRole; label: string }[] = [
+  { key: 'RESTAURANT', label: 'Restaurant' },
+  { key: 'DELIVERY', label: 'Delivery' },
+  { key: 'ADMIN', label: 'Admin' },
+];
+
+const partnerInputCls =
+  'w-full rounded-card border border-suvai-border bg-suvai-surface px-3.5 py-2.5 text-base outline-none transition focus:border-suvai-gold sm:text-sm';
+const partnerLabelCls = 'mb-1 block text-sm font-semibold';
+
+function roleLabel(role: string): string {
+  return PARTNER_ROLES.find((r) => r.key === role)?.label
+    ?? role.charAt(0) + role.slice(1).toLowerCase();
+}
+
+function PartnerAccountsSection({ restaurants }: { restaurants: RestaurantView[] }) {
+  const [accounts, setAccounts] = useState<PartnerAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  // Create form
+  const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
+  const [role, setRole] = useState<PartnerRole>('RESTAURANT');
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [restaurantId, setRestaurantId] = useState('');
+  const [riderId, setRiderId] = useState('');
+  const [email, setEmail] = useState('');
+  const [mobile, setMobile] = useState('');
+
+  // Inline reset-password form (one account at a time)
+  const [resetForId, setResetForId] = useState<number | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setAccounts(await api.getFresh<PartnerAccount[]>('/api/v1/auth/admin/partners'));
+      setError(null);
+    } catch (e) {
+      setError(errText(e, 'Could not load partner accounts. Please try again.'));
+    } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const upsert = useCallback((account: PartnerAccount) => {
+    setAccounts((prev) => {
+      const idx = prev.findIndex((a) => a.id === account.id);
+      if (idx === -1) return [account, ...prev];
+      const next = [...prev];
+      next[idx] = account;
+      return next;
+    });
+  }, []);
+
+  async function createAccount() {
+    setNotice(null);
+    if (!name.trim()) { setNotice('Enter the partner’s name.'); return; }
+    if (!username.trim()) { setNotice('Enter a username for the partner.'); return; }
+    if (temporaryPassword.length < 8) {
+      setNotice('The temporary password must be at least 8 characters long.');
+      return;
+    }
+    if (role === 'RESTAURANT' && !restaurantId) {
+      setNotice('Choose the restaurant this account belongs to.');
+      return;
+    }
+    if (role === 'DELIVERY' && !riderId.trim()) {
+      setNotice('Enter the rider ID this account belongs to.');
+      return;
+    }
+    if (email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+      setNotice('Enter a valid email address, or leave it blank.');
+      return;
+    }
+    setBusyKey('create');
+    try {
+      const rider = riderId.trim();
+      const created = await api.post<PartnerAccount>('/api/v1/auth/admin/partners', {
+        name: name.trim(),
+        username: username.trim(),
+        role,
+        temporaryPassword,
+        ...(role === 'RESTAURANT' ? { restaurantId: Number(restaurantId) } : {}),
+        ...(role === 'DELIVERY' ? { riderId: rider } : {}),
+        ...(email.trim() ? { email: email.trim() } : {}),
+        ...(mobile.trim() ? { mobile: mobile.trim() } : {}),
+      });
+      upsert(created);
+      setName(''); setUsername(''); setTemporaryPassword('');
+      setRestaurantId(''); setRiderId(''); setEmail(''); setMobile('');
+      setNotice(
+        `Partner account created for ${created.name} (@${created.username}). `
+        + 'Share the temporary password with them — they will set their own password at first sign-in.',
+      );
+    } catch (e) {
+      setNotice(errText(e, 'The partner account could not be created. Please try again.'));
+    } finally { setBusyKey(null); }
+  }
+
+  async function submitReset(account: PartnerAccount) {
+    if (resetPassword.length < 8) {
+      setNotice('The temporary password must be at least 8 characters long.');
+      return;
+    }
+    setBusyKey(`reset-${account.id}`);
+    setNotice(null);
+    try {
+      const updated = await api.post<PartnerAccount>(
+        `/api/v1/auth/admin/partners/${account.id}/reset-password`,
+        { temporaryPassword: resetPassword },
+      );
+      upsert(updated);
+      setResetForId(null);
+      setResetPassword('');
+      setNotice(
+        `Password reset for ${account.name} (@${account.username}). `
+        + 'Share the new temporary password with them — they will set their own password at next sign-in.',
+      );
+    } catch (e) {
+      setNotice(errText(e, 'The password could not be reset. Please try again.'));
+    } finally { setBusyKey(null); }
+  }
+
+  async function setEnabled(account: PartnerAccount, enabled: boolean) {
+    const verb = enabled ? 'Enable' : 'Disable';
+    if (!window.confirm(
+      `${verb} the partner account for ${account.name} (@${account.username})?`
+      + (enabled ? '' : ' They will not be able to sign in until it is enabled again.'),
+    )) return;
+    setBusyKey(`enabled-${account.id}`);
+    setNotice(null);
+    try {
+      const updated = await api.post<PartnerAccount>(
+        `/api/v1/auth/admin/partners/${account.id}/${enabled ? 'enable' : 'disable'}`,
+      );
+      upsert(updated);
+      setNotice(`${account.name} (@${account.username}) is now ${enabled ? 'enabled' : 'disabled'}.`);
+    } catch (e) {
+      setNotice(errText(e, `The account could not be ${enabled ? 'enabled' : 'disabled'}. Please try again.`));
+    } finally { setBusyKey(null); }
+  }
+
+  const linkedLabel = (account: PartnerAccount): string | null => {
+    if (account.restaurantId != null) {
+      const restaurant = restaurants.find((r) => r.id === account.restaurantId);
+      return restaurant
+        ? `${restaurant.name} · ${restaurant.area}`
+        : `Restaurant #${account.restaurantId}`;
+    }
+    if (account.riderId != null && account.riderId !== '') return `Rider #${account.riderId}`;
+    return null;
+  };
+
+  return (
+    <Section
+      title="Partner Accounts"
+      action={<RefreshButton onClick={() => { void load(); }} busy={loading} />}
+    >
+      <p className="text-sm text-suvai-muted">
+        Restaurant, delivery and admin logins issued by Suvai. Partners sign in
+        with their username and must replace the temporary password at first sign-in.
+      </p>
+
+      <div className="mt-4"><Notice text={notice} /></div>
+
+      {/* Create account */}
+      <form
+        className="mt-4 rounded-card border border-suvai-border bg-suvai-cream/60 p-4"
+        onSubmit={(e) => e.preventDefault()}
+      >
+        <h3 className="font-display text-base font-extrabold">Create partner account</h3>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className={partnerLabelCls}>Name</span>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)}
+              placeholder="Partner name" autoComplete="off" className={partnerInputCls} />
+          </label>
+          <label className="block">
+            <span className={partnerLabelCls}>Username</span>
+            <input type="text" value={username} onChange={(e) => setUsername(e.target.value)}
+              placeholder="e.g. anjappar.kitchen" autoComplete="off" autoCapitalize="none"
+              autoCorrect="off" className={partnerInputCls} />
+          </label>
+          <label className="block">
+            <span className={partnerLabelCls}>Role</span>
+            <select value={role} onChange={(e) => setRole(e.target.value as PartnerRole)}
+              className={partnerInputCls}>
+              {PARTNER_ROLES.map((r) => (
+                <option key={r.key} value={r.key}>{r.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className={partnerLabelCls}>Temporary password</span>
+            <input type="password" value={temporaryPassword}
+              onChange={(e) => setTemporaryPassword(e.target.value)}
+              placeholder="At least 8 characters" autoComplete="new-password"
+              className={partnerInputCls} />
+          </label>
+          {role === 'RESTAURANT' && (
+            <label className="block sm:col-span-2">
+              <span className={partnerLabelCls}>Restaurant</span>
+              <select value={restaurantId} onChange={(e) => setRestaurantId(e.target.value)}
+                className={partnerInputCls}>
+                <option value="">Choose a restaurant…</option>
+                {restaurants.map((r) => (
+                  <option key={r.id} value={r.id}>{r.name} · {r.area}</option>
+                ))}
+              </select>
+              {restaurants.length === 0 && (
+                <span className="mt-1 block text-xs text-suvai-muted">
+                  Restaurants are still loading from the catalog — refresh in a moment if none appear.
+                </span>
+              )}
+            </label>
+          )}
+          {role === 'DELIVERY' && (
+            <label className="block sm:col-span-2">
+              <span className={partnerLabelCls}>Rider ID</span>
+              <input type="text" value={riderId} onChange={(e) => setRiderId(e.target.value)}
+                placeholder="Rider ID" autoComplete="off" className={partnerInputCls} />
+            </label>
+          )}
+          <label className="block">
+            <span className={partnerLabelCls}>Email (optional)</span>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+              placeholder="partner@example.com" autoComplete="off" className={partnerInputCls} />
+          </label>
+          <label className="block">
+            <span className={partnerLabelCls}>Mobile (optional)</span>
+            <input type="tel" value={mobile} onChange={(e) => setMobile(e.target.value)}
+              placeholder="Mobile number" autoComplete="off" className={partnerInputCls} />
+          </label>
+        </div>
+        <div className="mt-4">
+          <ActionButton busy={busyKey === 'create'} onClick={() => { void createAccount(); }}>
+            Create account
+          </ActionButton>
+        </div>
+      </form>
+
+      {/* Account list */}
+      {loading && accounts.length === 0 ? (
+        <div className="mt-4"><LoadingRows label="Loading partner accounts" /></div>
+      ) : error && accounts.length === 0 ? (
+        <div className="mt-4">
+          <EmptyState title="Partner accounts could not be loaded" body={error} />
+        </div>
+      ) : accounts.length === 0 ? (
+        <div className="mt-4">
+          <EmptyState
+            title="No partner accounts yet"
+            body="Create the first restaurant, delivery or admin account with the form above."
+          />
+        </div>
+      ) : (
+        <>
+          {error && <p role="alert" className="mt-4 text-sm font-semibold text-[#9C2B1B]">{error}</p>}
+          <p className="mt-4 text-xs text-suvai-muted">
+            {accounts.length} partner account{accounts.length === 1 ? '' : 's'}
+          </p>
+          <ul className="mt-3 grid gap-3 lg:grid-cols-2">
+            {accounts.map((account) => {
+              const linked = linkedLabel(account);
+              return (
+                <li key={account.id}
+                  className="rounded-card border border-suvai-border bg-suvai-cream/60 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-display font-extrabold">{account.name}</p>
+                      <p className="truncate text-sm text-suvai-muted">@{account.username}</p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-1.5">
+                      <span className="inline-flex items-center rounded-full bg-[#E7EEFB] px-2.5 py-1 text-[11px] font-extrabold text-[#274B8F]">
+                        {roleLabel(account.role)}
+                      </span>
+                      <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                        account.enabled ? 'bg-[#E4F2E4] text-[#176B34]' : 'bg-[#F6E3E0] text-[#9C2B1B]'
+                      }`}>
+                        {account.enabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                      {account.mustChangePassword && (
+                        <span className="inline-flex items-center rounded-full bg-[#FFF3E2] px-2.5 py-1 text-[11px] font-extrabold text-[#8A5A00]">
+                          Password change pending
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-2 space-y-0.5 text-sm text-suvai-muted">
+                    {linked && <p>Linked to <span className="font-semibold text-suvai-ink">{linked}</span></p>}
+                    {(account.email || account.mobile) && (
+                      <p>{[account.email, account.mobile].filter(Boolean).join(' · ')}</p>
+                    )}
+                    {account.mustChangePassword && account.tempPasswordExpiresAt && (
+                      <p>Temporary password expires {timeLabel(account.tempPasswordExpiresAt)}</p>
+                    )}
+                    <p>
+                      Created {timeLabel(account.createdAt)}
+                      {account.lastLoginAt
+                        ? ` · last sign-in ${timeLabel(account.lastLoginAt)}`
+                        : ' · never signed in'}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <ActionButton
+                      tone="ghost"
+                      busy={busyKey === `reset-${account.id}`}
+                      onClick={() => {
+                        setResetForId(resetForId === account.id ? null : account.id);
+                        setResetPassword('');
+                      }}
+                    >
+                      Reset password
+                    </ActionButton>
+                    {account.enabled ? (
+                      <ActionButton
+                        tone="danger"
+                        busy={busyKey === `enabled-${account.id}`}
+                        onClick={() => { void setEnabled(account, false); }}
+                      >
+                        Disable
+                      </ActionButton>
+                    ) : (
+                      <ActionButton
+                        tone="ghost"
+                        busy={busyKey === `enabled-${account.id}`}
+                        onClick={() => { void setEnabled(account, true); }}
+                      >
+                        Enable
+                      </ActionButton>
+                    )}
+                  </div>
+
+                  {resetForId === account.id && (
+                    <form
+                      className="mt-3 rounded-card border border-suvai-border bg-suvai-surface p-3"
+                      onSubmit={(e) => e.preventDefault()}
+                    >
+                      <label className="block">
+                        <span className={partnerLabelCls}>
+                          New temporary password for @{account.username}
+                        </span>
+                        <input type="password" value={resetPassword}
+                          onChange={(e) => setResetPassword(e.target.value)}
+                          placeholder="At least 8 characters" autoComplete="new-password"
+                          className={partnerInputCls} />
+                      </label>
+                      <p className="mt-1.5 text-xs text-suvai-muted">
+                        The partner will set their own password at next sign-in.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <ActionButton
+                          busy={busyKey === `reset-${account.id}`}
+                          onClick={() => { void submitReset(account); }}
+                        >
+                          Save temporary password
+                        </ActionButton>
+                        <ActionButton
+                          tone="ghost"
+                          onClick={() => { setResetForId(null); setResetPassword(''); }}
+                        >
+                          Cancel
+                        </ActionButton>
+                      </div>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </Section>
   );
 }
