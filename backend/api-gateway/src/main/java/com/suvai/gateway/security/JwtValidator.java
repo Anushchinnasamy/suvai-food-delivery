@@ -19,12 +19,14 @@ import java.util.regex.Pattern;
  */
 public class JwtValidator {
 
-    public record Claims(String subject, Role role, Instant expiresAt) {
+    /** tokenVersion is the optional "tv" claim; null on older tokens. */
+    public record Claims(String subject, Role role, Instant expiresAt, Integer tokenVersion) {
     }
 
     private static final Pattern SUB = Pattern.compile("\"sub\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern ROLE = Pattern.compile("\"role\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern EXP = Pattern.compile("\"exp\"\\s*:\\s*(\\d+)");
+    private static final Pattern TV = Pattern.compile("\"tv\"\\s*:\\s*(-?\\d+)");
     private static final Pattern ALG = Pattern.compile("\"alg\"\\s*:\\s*\"([^\"]+)\"");
 
     private final byte[] secret;
@@ -65,7 +67,9 @@ public class JwtValidator {
             if (subject == null || role == null) {
                 return Optional.empty();
             }
-            return Optional.of(new Claims(subject, role, expiresAt));
+            String tvValue = extract(TV, payloadJson);
+            Integer tokenVersion = tvValue == null ? null : Integer.valueOf(tvValue);
+            return Optional.of(new Claims(subject, role, expiresAt, tokenVersion));
         } catch (Exception e) {
             return Optional.empty();
         }
