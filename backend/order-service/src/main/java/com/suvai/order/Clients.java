@@ -124,3 +124,59 @@ class ProfileClient {
         }catch(Exception ignored){ /* loyalty/referral are best-effort */ }
     }
 }
+
+@Component
+class AuthClient {
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    record User(Long id,String name,String email,String mobile) {}
+    private final RestClient http;
+    AuthClient(@Value("${suvai.auth.base-url:http://localhost:8081}") String base){
+        http=RestClient.builder().baseUrl(base).build(); }
+    /** Best-effort enrichment for the admin order detail; null when unavailable. */
+    User user(Long userId){
+        try{ var r=http.get().uri("/api/v1/auth/internal/users/{id}",userId).retrieve()
+                .body(new ParameterizedTypeReference<ApiResponse<User>>() {});
+            return r==null?null:r.data();
+        }catch(Exception e){ return null; }
+    }
+}
+@Component
+class CatalogClient {
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    record Restaurant(Long id,String name,String area,String cuisines,java.math.BigDecimal rating,
+                      int ratingCount,String deliveryTime,int costForTwo,boolean pureVeg,
+                      boolean openNow) {}
+    private final RestClient http;
+    CatalogClient(@Value("${suvai.catalog.base-url:http://localhost:8082}") String base){
+        http=RestClient.builder().baseUrl(base).build(); }
+    /** Best-effort enrichment; inactive restaurants 404 here and stay name-only. */
+    Restaurant restaurant(Long restaurantId){
+        try{ var r=http.get().uri("/api/v1/catalog/restaurants/{id}",restaurantId).retrieve()
+                .body(new ParameterizedTypeReference<ApiResponse<Restaurant>>() {});
+            return r==null?null:r.data();
+        }catch(Exception e){ return null; }
+    }
+}
+@Component
+class GroupClient {
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    record MemberSplit(Long userId,String displayName,boolean host,int itemCount,int subtotal,
+                       java.math.BigDecimal equalShare) {}
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    record Split(List<MemberSplit> members) {}
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    record Group(String code,Long hostUserId,String hostName,String status,
+                 java.time.Instant createdAt,int memberCount,int itemCount,int subtotal,
+                 int deliveryFee,int grandTotal,Split split,String orderCode,
+                 java.time.Instant orderedAt) {}
+    private final RestClient http;
+    GroupClient(@Value("${suvai.cart.base-url:http://localhost:8083}") String base){
+        http=RestClient.builder().baseUrl(base).build(); }
+    /** Null for solo orders (cart-service 404s) and when cart is unavailable. */
+    Group byOrderCode(String orderCode){
+        try{ var r=http.get().uri("/api/v1/cart/groups/internal/by-order/{code}",orderCode)
+                .retrieve().body(new ParameterizedTypeReference<ApiResponse<Group>>() {});
+            return r==null?null:r.data();
+        }catch(Exception e){ return null; }
+    }
+}
