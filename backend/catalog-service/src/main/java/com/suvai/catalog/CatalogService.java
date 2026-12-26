@@ -5,6 +5,8 @@ import com.suvai.common.pagination.PageResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.util.Comparator;
@@ -126,12 +128,40 @@ public class CatalogService {
                                int price, boolean veg, boolean restaurantOpen) {
     }
 
+    /**
+     * Internal dish lookup. Always returns the dish (cart needs name and
+     * price for honest errors), but {@code restaurantOpen} is true only
+     * when the restaurant is open AND active AND the dish is available,
+     * so deactivated catalog entries cannot be ordered.
+     */
     @Transactional(readOnly = true)
     public DishInfoView getDishInfo(Long dishId) {
         Dish d = dishes.findById(dishId)
                 .orElseThrow(() -> ApiException.notFound("Dish", dishId));
-        return new DishInfoView(d.getId(), d.getRestaurant().getId(), d.getRestaurant().getName(),
-                d.getName(), d.getPrice(), d.isVeg(), d.getRestaurant().isOpenNow());
+        Restaurant r = d.getRestaurant();
+        return new DishInfoView(d.getId(), r.getId(), r.getName(),
+                d.getName(), d.getPrice(), d.isVeg(),
+                r.isOpenNow() && r.isActive() && d.isAvailable());
+    }
+
+    /**
+     * Drop every cached catalog read. Called by CatalogAdminService
+     * after each mutation; when a transaction is active the clear runs
+     * after commit so a concurrent read cannot re-cache pre-commit data
+     * for another TTL window.
+     */
+    public void clearCache() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            cache.clear();
+                        }
+                    });
+        } else {
+            cache.clear();
+        }
     }
 
     private record CacheEntry<T>(T value, long expiresAtMillis) {
@@ -154,9 +184,12 @@ public class CatalogService {
 
     @Transactional(readOnly = true)
     public List<AreaView> listAreas() {
+        // restaurantCount counts active restaurants only; the area
+        // itself stays listed even when all its restaurants are off.
         return cached("areas", () -> areas.findAll().stream()
                 .map(a -> new AreaView(a.getId(), a.getName(), a.getCity(),
-                        restaurants.findByAreaId(a.getId()).size()))
+                        (int) restaurants.findByAreaId(a.getId()).stream()
+                                .filter(Restaurant::isActive).count()))
                 .toList());
     }
 
@@ -173,6 +206,7 @@ public class CatalogService {
                 : cached("restaurants:" + area.trim().toLowerCase(Locale.ROOT),
                         () -> restaurants.findByAreaNameIgnoreCase(area.trim()));
         List<RestaurantView> filtered = inArea.stream()
+                .filter(Restaurant::isActive)
                 .filter(r -> !vegOnly || r.isPureVeg())
                 .filter(r -> minOffer == null || r.getOfferPercent() >= minOffer)
                 .filter(r -> matchesSearch(r, search))
@@ -188,7 +222,11 @@ public class CatalogService {
 
     @Transactional(readOnly = true)
     public RestaurantView getRestaurant(Long id) {
-        return restaurants.findById(id).map(RestaurantView::of)
+        // Inactive restaurants are invisible publicly, detail included
+        // (this also covers getMenu, which loads through here).
+        return restaurants.findById(id)
+                .filter(Restaurant::isActive)
+                .map(RestaurantView::of)
                 .orElseThrow(() -> ApiException.notFound("Restaurant", id));
     }
 
@@ -198,6 +236,7 @@ public class CatalogService {
         List<Dish> all = cached("menu:" + restaurantId,
                 () -> dishes.findByRestaurantIdOrderByCategoryAscIdAsc(restaurantId));
         List<DishView> filtered = all.stream()
+                .filter(Dish::isAvailable)
                 .filter(d -> !vegOnly || d.isVeg())
                 .filter(d -> SearchText.matches(
                         d.getName() + " " + d.getCategory() + " "
@@ -213,10 +252,12 @@ public class CatalogService {
         return SeedData.CATEGORIES;
     }
 
-    private static final java.util.Set<String> MEAL_TAGS = java.util.Set.of(
+    /** Valid meal tags; shared with CatalogAdminService validation. */
+    static final java.util.Set<String> MEAL_TAGS = java.util.Set.of(
             "BREAKFAST", "LUNCH", "DINNER", "SNACKS", "DESSERTS", "ALL_DAY");
 
-    private static final java.util.Set<String> SPICE_LEVELS = java.util.Set.of(
+    /** Valid spice levels; shared with CatalogAdminService validation. */
+    static final java.util.Set<String> SPICE_LEVELS = java.util.Set.of(
             "MILD", "MEDIUM", "HOT");
 
     /** Fasting-friendly ceiling on estimated calories. */
@@ -268,6 +309,8 @@ public class CatalogService {
 
         List<DishCardView> all = cached("dish-cards",
                 () -> dishes.findAllWithRestaurantAndArea().stream()
+                        .filter(Dish::isAvailable)
+                        .filter(d -> d.getRestaurant().isActive())
                         .map(DishCardView::of).toList());
         return all.stream()
                 .filter(c -> mealTag == null || hasMealTag(c.mealTags(), mealTag))
