@@ -9,3 +9,10 @@ scheduled orders wait for their slot). COD skips payment; WALLET tries
 profile-service internal debit, else documented simulated debit (Phase 4).
 Endpoints: POST/GET /api/v1/orders, GET /{code}, POST /{code}/cancel|advance,
 GET /{code}/reorder|invoice, GET /coupons, POST /api/v1/checkout/validate-coupon.
+Admin (X-User-Role: ADMIN): GET/POST/PUT/DELETE /api/v1/orders/admin/
+delivery-partners[/{id}] (DELETE deactivates), GET /admin/orders?search=&status=,
+GET /admin/stats (headline counts/revenue plus chart aggregations:
+14-day IST trend, ordersByStatus, topRestaurants, ordersByCity,
+partnerWorkload, vegSplit), POST /admin/orders/{code}/status|assign|unassign. Orders carry
+deliveryPartner + assignedAt; demo progression waits in PREPARING until a
+partner is assigned (assigning moves PREPARING -> PARTNER_ASSIGNED).
