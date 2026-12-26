@@ -4,10 +4,12 @@
  * gold / terracotta, Fraunces headings), existing API client and
  * order types. No existing screen or style is modified.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { api, ApiClientError, type UserView } from '../../api/client';
 import {
-  statusLabel, type AreaView, type OrderView, type PageResponse, type RestaurantView,
+  statusLabel, type AdminOrderDetail, type AreaView, type OrderEventView,
+  type OrderView, type PageResponse, type RestaurantView,
 } from '../../api/types';
 import '../../styles/dashboards.css';
 
@@ -159,7 +161,7 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
           </button>
         )}
 
-        <header className="suvai-dash-hero mt-4 overflow-hidden rounded-card p-5 text-[#FFF3E2] shadow-card sm:p-7">
+        <header className={`suvai-dash-hero suvai-dash-hero--${kind} mt-4 overflow-hidden rounded-card p-5 text-[#FFF3E2] shadow-card sm:p-7`}>
           <p className="font-script text-xl text-[#EBCB8B] sm:text-2xl">{script}</p>
           <h1 className="mt-1 font-display text-3xl font-extrabold sm:text-4xl">{title}</h1>
           <p className="mt-1.5 max-w-2xl text-sm text-[#FFF3E2]/85 sm:text-base">{subtitle}</p>
@@ -196,7 +198,7 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
           <div className="mt-4 flex flex-wrap items-center gap-3 rounded-card border border-suvai-gold/50 bg-suvai-surface p-4 shadow-card">
             <p className="min-w-0 flex-1 text-sm">
               <b>Sign in to load account data.</b>{' '}
-              <span className="text-suvai-muted">Catalog figures below are public; orders and actions need your {requiredRole.toLowerCase()} account.</span>
+              <span className="text-suvai-muted">Your partner data, orders and actions load from your {requiredRole.toLowerCase()} account once you sign in.</span>
             </p>
             <button onClick={onLogin}
               className="rounded-full bg-suvai-primary px-5 py-2.5 font-display text-sm font-bold text-white shadow-card transition active:scale-95">
@@ -207,8 +209,7 @@ export function DashboardShell({ kind, title, script, subtitle, user, requiredRo
         {user && !roleOk && (
           <div className="mt-4 rounded-card border border-suvai-border bg-suvai-surface p-4 text-sm shadow-card" role="note">
             Signed in as <b>{user.name}</b> ({user.role.toLowerCase()} account). This dashboard is built for{' '}
-            {requiredRole.toLowerCase()} accounts, so figures below cover only the orders and catalog data
-            visible to your account.
+            {requiredRole.toLowerCase()} accounts, so partner data below will not load for this account.
           </div>
         )}
         {user && roleOk && (
@@ -295,10 +296,12 @@ export function StatusPill({ status }: { status: string }) {
   );
 }
 
-export function OrderCard({ order, actions, footer }: {
+export function OrderCard({ order, actions, footer, onOpen }: {
   order: OrderView;
   actions?: ReactNode;
   footer?: ReactNode;
+  /** Opens the complete order detail (partner detail endpoint). */
+  onOpen?: () => void;
 }) {
   return (
     <article className="rounded-card border border-suvai-border bg-suvai-cream/60 p-4">
@@ -327,7 +330,15 @@ export function OrderCard({ order, actions, footer }: {
         <span className="text-suvai-muted">
           {order.paymentMethod} · {order.paymentStatus.replace(/_/g, ' ').toLowerCase()}
         </span>
-        <span className="font-display text-base font-extrabold">{money(order.total)}</span>
+        <span className="flex items-center gap-3">
+          <span className="font-display text-base font-extrabold">{money(order.total)}</span>
+          {onOpen && (
+            <button type="button" onClick={onOpen}
+              className="rounded-full border border-suvai-border bg-suvai-surface px-3.5 py-1.5 font-display text-xs font-extrabold transition active:scale-95">
+              Details →
+            </button>
+          )}
+        </span>
       </div>
       {footer}
       {actions && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}
@@ -354,10 +365,11 @@ export function ActionButton({ children, onClick, busy, tone = 'primary' }: {
   );
 }
 
-export function Notice({ text, onClose, timeoutMs = 3500 }: {
+export function Notice({ text, onClose, timeoutMs = 3500, kind = 'success' }: {
   text: string | null;
   onClose?: () => void;
   timeoutMs?: number;
+  kind?: 'success' | 'error';
 }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -369,7 +381,7 @@ export function Notice({ text, onClose, timeoutMs = 3500 }: {
 
   if (!text) return null;
   return (
-    <div role="status" className="flex items-start gap-3 rounded-card border border-suvai-gold/50 bg-suvai-surface px-4 py-3 text-sm font-semibold shadow-card">
+    <div role={kind === 'error' ? 'alert' : 'status'} className={`suvai-notice-in flex items-start gap-3 rounded-card border px-4 py-3 text-sm font-semibold shadow-card ${kind === 'error' ? 'border-[#E5B7AE] bg-[#FDF1EF] text-[#9C2B1B]' : 'border-suvai-gold/50 bg-suvai-surface'}`}>
       <p className="min-w-0 flex-1">{text}</p>
       {onClose && (
         <button type="button" onClick={onClose} aria-label="Dismiss notification"
@@ -389,3 +401,492 @@ export function RefreshButton({ onClick, busy }: { onClick: () => void; busy?: b
     </button>
   );
 }
+
+/* ================= partner upgrade: modal, charts, detail ================= */
+
+export const inputCls = 'w-full rounded-card border border-suvai-border bg-suvai-surface px-3.5 py-2.5 text-base outline-none transition focus:border-suvai-gold sm:text-sm';
+export const labelCls = 'mb-1 block text-sm font-semibold';
+
+/** Notice state with kind + sequence so repeats re-trigger auto-dismiss. */
+export function useNotice() {
+  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeKind, setNoticeKind] = useState<'success' | 'error'>('success');
+  const [noticeSeq, setNoticeSeq] = useState(0);
+  const show = useCallback((text: string) => {
+    setNoticeKind('success'); setNoticeSeq((n) => n + 1); setNotice(text);
+  }, []);
+  const showError = useCallback((text: string) => {
+    setNoticeKind('error'); setNoticeSeq((n) => n + 1); setNotice(text);
+  }, []);
+  const clear = useCallback(() => setNotice(null), []);
+  return { notice, noticeKind, noticeSeq, show, showError, clear };
+}
+
+/** Portal modal: bottom-sheet on mobile, centred card on larger screens.
+ *  Portalled to <body> so `fixed` anchors to the viewport, not the
+ *  transformed screen container. */
+export function Modal({ title, subtitle, onClose, wide, children }: {
+  title: string; subtitle?: string; onClose: () => void; wide?: boolean; children: ReactNode;
+}) {
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+  return createPortal(
+    <div className="suvai-modal-backdrop fixed inset-0 z-[200] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
+      role="dialog" aria-modal="true" aria-label={title}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={`suvai-modal-sheet max-h-[94dvh] w-full ${wide ? 'max-w-3xl' : 'max-w-2xl'} overflow-y-auto overscroll-contain rounded-t-3xl bg-suvai-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-suvai-ink shadow-card sm:rounded-card sm:pb-5`}>
+        <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-suvai-border sm:hidden" aria-hidden />
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="font-display text-xl font-extrabold sm:text-2xl">{title}</h3>
+            {subtitle && <p className="mt-0.5 text-sm text-suvai-muted">{subtitle}</p>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close"
+            className="shrink-0 rounded-full border border-suvai-border px-3 py-1.5 font-display text-sm font-bold transition active:scale-95">
+            ✕
+          </button>
+        </div>
+        <div className="mt-4">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function Toggle({ checked, onChange, label, busy, disabled }: {
+  checked: boolean; onChange: (next: boolean) => void; label: string;
+  busy?: boolean; disabled?: boolean;
+}) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label}
+      disabled={busy || disabled} onClick={() => onChange(!checked)}
+      className="flex shrink-0 items-center gap-2 rounded-full border border-suvai-border bg-suvai-cream/60 py-1.5 pl-3 pr-1.5 text-sm font-bold transition active:scale-95 disabled:opacity-50">
+      {busy ? 'Saving…' : checked ? 'On' : 'Off'}
+      <span aria-hidden className={`relative h-6 w-11 rounded-full transition ${checked ? 'bg-[#176B34]' : 'bg-suvai-border'}`}>
+        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? 'left-[22px]' : 'left-0.5'}`} />
+      </span>
+    </button>
+  );
+}
+
+export function ChartCard({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+  return (
+    <section className="suvai-chart-card rounded-card border border-suvai-border bg-suvai-surface p-4 shadow-card sm:p-5">
+      <h3 className="font-display text-base font-extrabold">{title}</h3>
+      {sub && <p className="mb-3 mt-0.5 text-xs text-suvai-muted">{sub}</p>}
+      <div className={sub ? '' : 'mt-3'}>{children}</div>
+    </section>
+  );
+}
+
+export interface ChartPoint { label: string; value: number; sub?: string }
+
+/** Animated SVG area/line trend (e.g. 14-day revenue). */
+export function TrendChart({ points, format = money, color = '#B5441A', emptyText }: {
+  points: ChartPoint[]; format?: (n: number) => string; color?: string; emptyText?: string;
+}) {
+  const W = 640; const H = 210; const padL = 8; const padR = 8; const padT = 18; const padB = 30;
+  const max = Math.max(...points.map((p) => p.value), 0);
+  if (points.length === 0 || max <= 0) {
+    return <EmptyState title="No data yet" body={emptyText ?? 'Once orders come in, the trend will draw itself here.'} />;
+  }
+  const x = (i: number) => padL + (i / Math.max(points.length - 1, 1)) * (W - padL - padR);
+  const y = (v: number) => padT + (1 - v / max) * (H - padT - padB);
+  const line = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
+  const area = `${line} L${x(points.length - 1).toFixed(1)},${H - padB} L${x(0).toFixed(1)},${H - padB} Z`;
+  const peak = points.reduce((a, p) => (p.value > a.value ? p : a), points[0]);
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img"
+        aria-label={`Trend chart, peak ${format(peak.value)} on ${peak.label}`}>
+        <defs>
+          <linearGradient id="suvai-trend-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.38" />
+            <stop offset="100%" stopColor={color} stopOpacity="0.03" />
+          </linearGradient>
+        </defs>
+        {[0.25, 0.5, 0.75, 1].map((f) => (
+          <line key={f} x1={padL} x2={W - padR} y1={y(max * f)} y2={y(max * f)}
+            stroke="currentColor" strokeOpacity="0.12" strokeDasharray="3 5" />
+        ))}
+        <path d={area} fill="url(#suvai-trend-fill)" className="suvai-chart-fade" />
+        <path d={line} fill="none" stroke={color} strokeWidth="3" strokeLinejoin="round"
+          strokeLinecap="round" className="suvai-chart-line" />
+        {points.map((p, i) => (
+          <circle key={i} cx={x(i)} cy={y(p.value)} r={p === peak ? 5 : 3.2}
+            fill={p === peak ? '#C48A1A' : color} stroke="#FFF3E2" strokeWidth="1.6" className="suvai-chart-fade">
+            <title>{`${p.label}: ${format(p.value)}${p.sub ? ` · ${p.sub}` : ''}`}</title>
+          </circle>
+        ))}
+        <text x={x(points.indexOf(peak))} y={Math.max(y(peak.value) - 10, 12)} textAnchor="middle"
+          fontSize="15" fontWeight="800" fill="currentColor">{format(peak.value)}</text>
+        {points.map((p, i) => (i % 2 === 0 || i === points.length - 1) && (
+          <text key={`l${i}`} x={x(i)} y={H - 8} textAnchor="middle" fontSize="12.5" fill="currentColor" opacity="0.65">
+            {p.label}
+          </text>
+        ))}
+      </svg>
+      <p className="mt-1 text-xs text-suvai-muted">
+        Peak {format(peak.value)} on {peak.label} · latest {format(points[points.length - 1].value)}
+      </p>
+    </div>
+  );
+}
+
+/** Animated vertical bar chart (e.g. 14-day earnings). */
+export function BarChart({ points, format = money, color = '#176B34', emptyText }: {
+  points: ChartPoint[]; format?: (n: number) => string; color?: string; emptyText?: string;
+}) {
+  const max = Math.max(...points.map((p) => p.value), 0);
+  if (points.length === 0 || max <= 0) {
+    return <EmptyState title="No data yet" body={emptyText ?? 'Completed work will show up here day by day.'} />;
+  }
+  const peak = points.reduce((a, p) => (p.value > a.value ? p : a), points[0]);
+  return (
+    <div>
+      <div className="flex h-44 items-end gap-1.5 sm:gap-2.5" role="img"
+        aria-label={`Bar chart, peak ${format(peak.value)} on ${peak.label}`}>
+        {points.map((p, i) => (
+          <div key={i} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1.5 self-stretch">
+            <span className={`text-[10px] font-extrabold ${p === peak ? '' : 'opacity-0'}`}>{format(p.value)}</span>
+            <div title={`${p.label}: ${format(p.value)}${p.sub ? ` · ${p.sub}` : ''}`}
+              className="suvai-chart-column w-full max-w-9 rounded-t-lg"
+              style={{
+                height: `${Math.max((p.value / max) * 72, p.value > 0 ? 4 : 1.5)}%`,
+                background: p === peak
+                  ? 'linear-gradient(180deg,#C48A1A,#B5441A)'
+                  : `linear-gradient(180deg, ${color}, ${color}99)`,
+                animationDelay: `${i * 45}ms`,
+                opacity: p.value > 0 ? 1 : 0.35,
+              }} />
+            <span className="w-full truncate text-center text-[10px] text-suvai-muted">
+              {i % 2 === 0 || i === points.length - 1 ? p.label : ' '}
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className="mt-1 text-xs text-suvai-muted">
+        Peak {format(peak.value)} on {peak.label} · total {format(points.reduce((a, p) => a + p.value, 0))}
+      </p>
+    </div>
+  );
+}
+
+export interface DonutSlice { label: string; value: number; color: string }
+
+/** Animated SVG donut with legend. */
+export function DonutChart({ slices, centerValue, centerLabel, format = (n) => String(n), emptyText }: {
+  slices: DonutSlice[]; centerValue: string; centerLabel: string;
+  format?: (n: number) => string; emptyText?: string;
+}) {
+  const visible = slices.filter((s) => s.value > 0);
+  const total = visible.reduce((a, s) => a + s.value, 0);
+  if (total <= 0) {
+    return <EmptyState title="No data yet" body={emptyText ?? 'The split will appear once there is activity to count.'} />;
+  }
+  const R = 62; const C = 2 * Math.PI * R;
+  let offset = 0;
+  const arcs = visible.map((s) => {
+    const frac = s.value / total;
+    const arc = { ...s, frac, dash: `${Math.max(frac * C - 2.5, 0)} ${C}`, start: -offset * C };
+    offset += frac;
+    return arc;
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-5">
+      <svg viewBox="0 0 160 160" className="h-36 w-36 shrink-0" role="img"
+        aria-label={`${centerLabel}: ${centerValue}`}>
+        <circle cx="80" cy="80" r={R} fill="none" stroke="currentColor" strokeOpacity="0.08" strokeWidth="20" />
+        {arcs.map((a) => (
+          <circle key={a.label} cx="80" cy="80" r={R} fill="none" stroke={a.color} strokeWidth="20"
+            strokeDasharray={a.dash} strokeDashoffset={a.start}
+            transform="rotate(-90 80 80)" className="suvai-donut-seg">
+            <title>{`${a.label}: ${format(a.value)} (${Math.round(a.frac * 100)}%)`}</title>
+          </circle>
+        ))}
+        <text x="80" y="78" textAnchor="middle" fontSize="24" fontWeight="800" fill="currentColor">{centerValue}</text>
+        <text x="80" y="98" textAnchor="middle" fontSize="11.5" fill="currentColor" opacity="0.65">{centerLabel}</text>
+      </svg>
+      <ul className="min-w-44 flex-1 space-y-2 text-sm">
+        {arcs.map((a) => (
+          <li key={a.label} className="flex items-center gap-2.5">
+            <span aria-hidden className="h-3 w-3 shrink-0 rounded-full" style={{ background: a.color }} />
+            <span className="min-w-0 flex-1 truncate font-semibold">{a.label}</span>
+            <span className="shrink-0 font-display font-extrabold">{format(a.value)}</span>
+            <span className="w-10 shrink-0 text-right text-xs text-suvai-muted">{Math.round(a.frac * 100)}%</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Horizontal ranked bars (top dishes, workload). */
+export function BarList({ items, format = (n) => String(n), emptyText }: {
+  items: { label: string; value: number; sub?: string; color?: string }[];
+  format?: (n: number) => string; emptyText?: string;
+}) {
+  const max = Math.max(...items.map((i) => i.value), 0);
+  if (items.length === 0 || max <= 0) {
+    return <EmptyState title="Nothing ranked yet" body={emptyText ?? 'Rankings appear once orders come in.'} />;
+  }
+  return (
+    <ul className="space-y-3">
+      {items.map((item, i) => (
+        <li key={`${item.label}-${i}`}>
+          <div className="flex items-baseline justify-between gap-3 text-sm">
+            <span className="min-w-0 truncate font-semibold">
+              <span className="mr-1.5 font-display font-extrabold text-suvai-gold">{i + 1}.</span>
+              {item.label}
+              {item.sub && <span className="ml-2 text-xs font-normal text-suvai-muted">{item.sub}</span>}
+            </span>
+            <span className="shrink-0 font-display font-extrabold">{format(item.value)}</span>
+          </div>
+          <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-suvai-cream">
+            <div className="suvai-chart-bar h-full rounded-full"
+              style={{
+                width: `${Math.max((item.value / max) * 100, 2)}%`,
+                background: item.color ?? 'linear-gradient(90deg,#124A2A,#C48A1A,#B5441A)',
+                animationDelay: `${i * 70}ms`,
+              }} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Last `days` calendar-day buckets (oldest first) summed from orders. */
+export function dayBuckets<T>(
+  rows: T[], days: number, dateOf: (row: T) => string, valueOf: (row: T) => number,
+): (ChartPoint & { count: number })[] {
+  const out: (ChartPoint & { count: number })[] = [];
+  const today = new Date();
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const dayRows = rows.filter((r) => {
+      const rd = new Date(dateOf(r));
+      return `${rd.getFullYear()}-${rd.getMonth()}-${rd.getDate()}` === key;
+    });
+    out.push({
+      label: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+      value: dayRows.reduce((a, r) => a + valueOf(r), 0),
+      count: dayRows.length,
+      sub: `${dayRows.length} order${dayRows.length === 1 ? '' : 's'}`,
+    });
+  }
+  return out;
+}
+
+/** Monday 00:00 of the current week, local time. */
+export function startOfWeek(): Date {
+  const now = new Date();
+  const sinceMonday = (now.getDay() + 6) % 7;
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - sinceMonday);
+}
+export const inThisWeek = (iso: string) => new Date(iso).getTime() >= startOfWeek().getTime();
+
+export const STATUS_COLORS: Record<string, string> = {
+  PLACED: '#C48A1A', ACCEPTED: '#176B34', PREPARING: '#B5441A',
+  WAITING_PARTNER_ASSIGNMENT: '#9C2B1B', PARTNER_ASSIGNED: '#274B8F',
+  PICKED_UP: '#3E6FB5', ON_THE_WAY: '#124A2A', NEARBY: '#7A4E9E',
+  DELIVERED: '#124A2A', CANCELLED: '#9C2B1B', PAYMENT_PENDING: '#8A5E12',
+};
+export function statusSlices(orders: OrderView[]): DonutSlice[] {
+  const counts = new Map<string, number>();
+  for (const o of orders) counts.set(o.status, (counts.get(o.status) ?? 0) + 1);
+  return [...counts.entries()]
+    .map(([status, value]) => ({ label: statusLabel(status), value, color: STATUS_COLORS[status] ?? '#8A5E12' }))
+    .sort((a, b) => b.value - a.value);
+}
+
+export function StatusTimeline({ events, status }: { events?: OrderEventView[] | null; status: string }) {
+  const list = [...(events ?? [])].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  if (list.length === 0) {
+    return (
+      <p className="text-sm text-suvai-muted">
+        Current status: <b className="text-suvai-ink">{statusLabel(status)}</b>. No status events were
+        returned for this order.
+      </p>
+    );
+  }
+  return (
+    <ol className="relative space-y-4 border-l-2 border-dashed border-suvai-border pl-5">
+      {list.map((e, i) => (
+        <li key={`${e.toStatus}-${e.createdAt}-${i}`} className="relative">
+          <span aria-hidden className="absolute -left-[27px] top-1 h-3 w-3 rounded-full ring-4 ring-suvai-surface"
+            style={{ background: STATUS_COLORS[e.toStatus] ?? '#C48A1A' }} />
+          <p className="text-sm font-bold">{statusLabel(e.toStatus)}</p>
+          <p className="text-xs text-suvai-muted">
+            {timeLabel(e.createdAt)}{e.fromStatus ? ` · from ${statusLabel(e.fromStatus)}` : ''}
+          </p>
+          {e.note && <p className="mt-0.5 text-sm text-suvai-muted">{e.note}</p>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-1 text-sm">
+      <span className="shrink-0 text-suvai-muted">{label}</span>
+      <span className="min-w-0 text-right font-semibold">{value ?? '—'}</span>
+    </div>
+  );
+}
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-card border border-suvai-border bg-suvai-cream/50 p-4">
+      <h4 className="font-display text-base font-extrabold">{title}</h4>
+      <div className="mt-2">{children}</div>
+    </section>
+  );
+}
+const prettyEnum = (v: string | null | undefined) =>
+  v ? v.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : '—';
+
+/** Complete order detail body shared by restaurant + delivery modals. */
+export function OrderDetailView({ detail }: { detail: AdminOrderDetail }) {
+  const o = detail.order;
+  const cod = detail.codCollectAmount > 0 || o.paymentStatus === 'COD_PENDING';
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusPill status={o.status} />
+        <span className="text-sm text-suvai-muted">{timeLabel(o.createdAt)} · ETA {o.etaMinutes} mins</span>
+        {o.contactless && <span className="rounded-full bg-suvai-cream px-2.5 py-1 text-[11px] font-extrabold">Contactless</span>}
+        {o.couponCode && <span className="rounded-full bg-[#FFF3E2] px-2.5 py-1 text-[11px] font-extrabold text-[#8A5A00]">Coupon {o.couponCode}</span>}
+      </div>
+      {cod && o.status !== 'DELIVERED' && o.status !== 'CANCELLED' && (
+        <p className="rounded-card border border-suvai-gold/60 bg-[#FFF3E2] px-4 py-3 font-display text-base font-extrabold text-[#8A5A00]">
+          Collect {money(detail.codCollectAmount > 0 ? detail.codCollectAmount : o.total)} in cash on delivery
+        </p>
+      )}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <DetailSection title="Items">
+          <ul className="space-y-2 text-sm">
+            {o.items.map((i, idx) => (
+              <li key={`${i.dishId}-${idx}`} className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0">
+                  <span aria-hidden className={`mr-1.5 inline-block h-2 w-2 rounded-full ${i.veg ? 'bg-[#176B34]' : 'bg-[#9C2B1B]'}`} />
+                  <b>{i.quantity} × {i.name}</b>
+                  <span className="block text-xs text-suvai-muted">
+                    {money(i.unitPrice)} each
+                    {i.addons?.length ? ` · add-ons: ${i.addons.join(', ')} (+${money(i.addonTotal)})` : ''}
+                    {i.spiceLevel ? ` · ${prettyEnum(i.spiceLevel)}` : ''}
+                    {i.instructions ? ` · “${i.instructions}”` : ''}
+                  </span>
+                </span>
+                <span className="shrink-0 font-semibold">{money(i.lineTotal)}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 border-t border-suvai-border pt-2">
+            <DetailRow label="Item subtotal" value={money(o.itemSubtotal)} />
+            {o.couponDiscount > 0 && <DetailRow label="Coupon discount" value={`−${money(o.couponDiscount)}`} />}
+            <DetailRow label="Delivery fee" value={money(o.deliveryFee)} />
+            <DetailRow label="GST" value={money(o.gst)} />
+            <DetailRow label="Platform fee" value={money(o.platformFee)} />
+            {o.tip > 0 && <DetailRow label="Tip" value={money(o.tip)} />}
+            <DetailRow label="Total" value={<span className="font-display text-base font-extrabold">{money(o.total)}</span>} />
+          </div>
+        </DetailSection>
+        <div className="space-y-4">
+          <DetailSection title="Customer & delivery">
+            <DetailRow label="Receiver" value={detail.customer.receiverName ?? o.receiverName} />
+            <DetailRow label="Phone" value={detail.customer.receiverPhone ?? o.receiverPhone} />
+            {detail.customer.accountName && <DetailRow label="Account" value={detail.customer.accountName} />}
+            {detail.customer.email && <DetailRow label="Email" value={detail.customer.email} />}
+            <DetailRow label="Address" value={detail.address.fullAddress || o.address} />
+            {detail.address.label && <DetailRow label="Label" value={detail.address.label} />}
+            {o.scheduledAt && <DetailRow label="Scheduled" value={timeLabel(o.scheduledAt)} />}
+            {o.instructions && <DetailRow label="Instructions" value={o.instructions} />}
+          </DetailSection>
+          <DetailSection title="Restaurant & payment">
+            <DetailRow label="Restaurant" value={`${detail.restaurant.name}${detail.restaurant.area ? ` · ${detail.restaurant.area}` : ''}`} />
+            {detail.restaurant.cuisines && <DetailRow label="Cuisines" value={detail.restaurant.cuisines} />}
+            {detail.restaurant.phone && <DetailRow label="Restaurant phone" value={detail.restaurant.phone} />}
+            <DetailRow label="Payment" value={`${prettyEnum(o.paymentMethod)} · ${prettyEnum(o.paymentStatus)}`} />
+            {o.paymentRef && <DetailRow label="Payment ref" value={o.paymentRef} />}
+            {o.deliveryPartner
+              ? <DetailRow label="Delivery partner" value={`${o.deliveryPartner.name} · ${o.deliveryPartner.phone}${o.deliveryPartner.vehicle ? ` · ${o.deliveryPartner.vehicle}` : ''}`} />
+              : <DetailRow label="Delivery partner" value="Not assigned yet" />}
+            {o.assignedAt && <DetailRow label="Assigned at" value={timeLabel(o.assignedAt)} />}
+          </DetailSection>
+        </div>
+      </div>
+      {detail.group && (
+        <DetailSection title={`Group order ${detail.group.code}`}>
+          <DetailRow label="Host" value={detail.group.hostName} />
+          <DetailRow label="Members" value={detail.group.memberCount} />
+          <DetailRow label="Group total" value={money(detail.group.grandTotal)} />
+          <ul className="mt-2 space-y-1 text-sm">
+            {detail.group.members.map((m) => (
+              <li key={m.userId} className="flex justify-between gap-3">
+                <span>{m.displayName}{m.host ? ' (host)' : ''} · {m.itemCount} items</span>
+                <span className="font-semibold">{money(m.subtotal)}</span>
+              </li>
+            ))}
+          </ul>
+        </DetailSection>
+      )}
+      <DetailSection title="Status timeline">
+        <StatusTimeline events={o.events} status={o.status} />
+      </DetailSection>
+      <p className="text-xs text-suvai-muted">Last updated {timeLabel(detail.updatedAt)}</p>
+    </div>
+  );
+}
+
+/** Hook: fetch complete detail for a partner order endpoint prefix. */
+export function useOrderDetail(endpointPrefix: string, showError: (t: string) => void) {
+  const [detail, setDetail] = useState<AdminOrderDetail | null>(null);
+  const [detailCode, setDetailCode] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const openDetail = useCallback(async (order: OrderView) => {
+    setDetailCode(order.orderCode); setDetail(null); setDetailLoading(true);
+    try {
+      const data = await api.getFresh<AdminOrderDetail>(
+        `${endpointPrefix}/${encodeURIComponent(order.orderCode)}`);
+      // Defensive: accept a bare OrderView if the service returns one.
+      setDetail(data && (data as AdminOrderDetail).order ? data : {
+        order: data as unknown as OrderView,
+        customer: { userId: order.userId ?? 0, accountName: null, email: null, mobile: null,
+          receiverName: order.receiverName, receiverPhone: order.receiverPhone },
+        address: { label: order.addressLabel, flat: null, street: null, landmark: null,
+          city: null, pinCode: null, fullAddress: order.address },
+        restaurant: { id: order.restaurantId, name: order.restaurantName, area: null,
+          cuisines: null, rating: null, ratingCount: null, deliveryTime: null,
+          costForTwo: null, pureVeg: null, openNow: null, phone: null },
+        group: null,
+        codCollectAmount: order.paymentStatus === 'COD_PENDING' ? order.total : 0,
+        updatedAt: order.createdAt,
+      });
+    } catch (e) {
+      showError(errText(e, `Could not load details for order ${order.orderCode}.`));
+      setDetailCode(null);
+    } finally { setDetailLoading(false); }
+  }, [endpointPrefix, showError]);
+  const closeDetail = useCallback(() => { setDetailCode(null); setDetail(null); }, []);
+  const detailModal = detailCode ? (
+    <Modal wide title={`Order ${detailCode}`} subtitle="Complete order details" onClose={closeDetail}>
+      {detailLoading && !detail
+        ? <LoadingRows label="Loading complete order details" />
+        : detail ? <OrderDetailView detail={detail} /> : null}
+    </Modal>
+  ) : null;
+  return { openDetail, closeDetail, detailModal, detail };
+}
+
+export const useMemoSlices = (orders: OrderView[]) => useMemo(() => statusSlices(orders), [orders]);
