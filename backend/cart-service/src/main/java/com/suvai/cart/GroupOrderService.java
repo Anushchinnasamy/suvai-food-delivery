@@ -229,6 +229,12 @@ public class GroupOrderService {
         return view(groups.save(g));
     }
 
+    /** Internal read for order-service admin detail: group behind a placed order, if any. */
+    @Transactional(readOnly=true)
+    public GroupView internalByOrderCode(String orderCode){
+        return groups.findByOrderCode(orderCode).map(this::view)
+            .orElseThrow(()->ApiException.notFound("Group order for order",orderCode));
+    }
     @Transactional(readOnly=true)
     public SplitView split(Long userId,String code){
         GroupOrder g=requireGroup(code); requireMember(g,userId);
