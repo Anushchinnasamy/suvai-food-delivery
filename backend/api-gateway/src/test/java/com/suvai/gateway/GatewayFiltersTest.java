@@ -276,4 +276,21 @@ class GatewayFiltersTest {
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, second.getResponse().getStatusCode());
         assertEquals("60", second.getResponse().getHeaders().getFirst("Retry-After"));
     }
+
+    @Test
+    void internalPathsBlockedAtGateway() {
+        assertTrue(JwtAuthFilter.isInternalPath(
+                "/api/v1/orders/internal/delivery-profiles/ensure"));
+        assertTrue(JwtAuthFilter.isInternalPath("/api/v1/auth/internal/users/3/rider-link"));
+        assertFalse(JwtAuthFilter.isInternalPath("/api/v1/orders/partner/delivery/profile"));
+        var filter = new JwtAuthFilter(SECRET);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest
+                .post("/api/v1/orders/internal/delivery-profiles/ensure")
+                .header(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, "anything")
+                .build());
+        var called = new AtomicBoolean(false);
+        filter.filter(exchange, recordingChain(called, new AtomicReference<>())).block();
+        assertFalse(called.get());
+        assertEquals(HttpStatus.NOT_FOUND, exchange.getResponse().getStatusCode());
+    }
 }
