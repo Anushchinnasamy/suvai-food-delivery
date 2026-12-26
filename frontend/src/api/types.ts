@@ -109,13 +109,14 @@ export interface CouponView { code:string; description:string; discountType:stri
   minOrder:number; maxDiscount:number; eligible:boolean; discount:number; reason:string; }
 export interface OrderItemView { dishId:number; name:string; veg:boolean; unitPrice:number; addonTotal:number;
   addons:string[]; spiceLevel:string|null; instructions:string|null; quantity:number; lineTotal:number; }
-export interface OrderView { id:number; orderCode:string; status:string; restaurantName:string; restaurantId:number;
+export interface AssignedPartnerView { id:number; name:string; phone:string; area:string; vehicle:string|null; online:boolean; rating:number; trips:number; }
+export interface OrderView { id:number; orderCode:string; userId?:number; status:string; restaurantName:string; restaurantId:number;
   items:OrderItemView[]; address:string; addressLabel:string|null; receiverName:string; receiverPhone:string;
   instructions:string|null; contactless:boolean; scheduledAt:string|null; couponCode:string|null;
   itemSubtotal:number; couponDiscount:number; deliveryFee:number; gst:number; platformFee:number; tip:number;
   total:number; paymentMethod:string; paymentStatus:string; paymentRef:string|null; etaMinutes:number; createdAt:string;
   paymentProvider?:string|null; razorpayKeyId?:string|null; razorpayOrderId?:string|null;
-  amountPaise?:number; testMode?:boolean; }
+  amountPaise?:number; testMode?:boolean; deliveryPartner?:AssignedPartnerView|null; assignedAt?:string|null; }
 export interface PaymentConfig { provider:string; razorpayEnabled?:boolean; testMode:boolean; keyId:string|null; }
 export interface LocalCartItem { dishId:number; restaurantId:number; restaurantName:string; name:string;
   price:number; veg:boolean; quantity:number; }
