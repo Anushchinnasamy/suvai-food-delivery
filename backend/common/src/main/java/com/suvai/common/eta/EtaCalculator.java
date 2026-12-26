@@ -14,7 +14,9 @@ import java.util.List;
  * forward with the clock instead of staying at the original promise.
  * In particular WAITING_PARTNER_ASSIGNMENT never counts below the
  * assignment buffer + delivery time: its ETA keeps pushing until a
- * partner is actually assigned.
+ * partner is actually assigned. NEARBY likewise holds a small floor
+ * and keeps pushing until the assigned partner confirms delivery
+ * with the customer's OTP — it never counts down to delivered.
  */
 public final class EtaCalculator {
     private EtaCalculator() {}
