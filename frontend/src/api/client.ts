@@ -89,6 +89,8 @@ export interface PartnerAccount {
   lastLoginAt: string | null;
   email: string | null;
   mobile: string | null;
+  /** True when creation auto-created the delivery rider profile. */
+  deliveryProfileCreated?: boolean;
 }
 
 export function saveSession(tokens: AuthTokens) {
