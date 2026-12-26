@@ -14,6 +14,10 @@ spring:
   flyway:
     enabled: true
 suvai:
+  internal:
+    # Shared secret for service-to-service internal endpoints; must
+    # match auth-service (INTERNAL_SERVICE_KEY).
+    service-key: ${INTERNAL_SERVICE_KEY:}
   auth:
     base-url: ${AUTH_SERVICE_URL:http://localhost:8081}
   catalog:
