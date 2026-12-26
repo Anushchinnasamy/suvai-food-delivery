@@ -134,8 +134,11 @@ class AuthClient {
     record User(Long id,String name,String email,String mobile,String role,
                 Long restaurantId,String riderId) {}
     private final RestClient http;
-    AuthClient(@Value("${suvai.auth.base-url:http://localhost:8081}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+    private final String serviceKey;
+    AuthClient(@Value("${suvai.auth.base-url:http://localhost:8081}") String base,
+               @Value("${suvai.internal.service-key:}") String serviceKey){
+        http=RestClient.builder().baseUrl(base).build();
+        this.serviceKey=serviceKey==null?"":serviceKey.trim(); }
     /** Best-effort enrichment for the admin order detail; null when unavailable. */
     User user(Long userId){
         try{ var r=http.get().uri("/api/v1/auth/internal/users/{id}",userId).retrieve()
@@ -148,6 +151,21 @@ class AuthClient {
      * genuinely does not exist (404); an unreachable auth service is a
      * 503, never silently treated as "not linked".
      */
+    /**
+     * Record the auto-created rider profile id on the auth account
+     * (internal, service-key protected). Best-effort for dashboard loads:
+     * the profile's linkedUserId already resolves the rider, and a blank
+     * auth riderId simply retries this link on the next load.
+     */
+    boolean linkRider(Long userId,Long riderProfileId,boolean replaceStale){
+        try{ http.put().uri("/api/v1/auth/internal/users/{id}/rider-link",userId)
+                .header(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER,serviceKey)
+                .body(Map.of("riderId",String.valueOf(riderProfileId),
+                    "replaceStale",replaceStale))
+                .retrieve().toBodilessEntity();
+            return true;
+        }catch(Exception e){ return false; }
+    }
     User requireUser(Long userId){
         try{ var r=http.get().uri("/api/v1/auth/internal/users/{id}",userId).retrieve()
                 .body(new ParameterizedTypeReference<ApiResponse<User>>() {});
