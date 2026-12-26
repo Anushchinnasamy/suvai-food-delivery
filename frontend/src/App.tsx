@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen } from './pages/AuthScreen';
+import { PartnerLoginScreen } from './pages/PartnerLoginScreen';
 import { HomeScreen } from './pages/HomeScreen';
 import { MenuScreen } from './pages/MenuScreen';
 import { CheckoutScreen } from './pages/CheckoutScreen';
@@ -22,10 +23,11 @@ import { useAutoDismiss } from './hooks/useAutoDismiss';
 import { api, ApiClientError, clearSession, currentUser, prefetch, type UserView } from './api/client';
 import { localBill, type AreaView, type CartView, type DishView, type LocalCartItem, type OrderView, type RestaurantView } from './api/types';
 
-type View = { kind: 'auth' } | { kind: 'home' } | { kind: 'menu'; restaurantId: number }
+type View = { kind: 'auth' } | { kind: 'partner' } | { kind: 'home' } | { kind: 'menu'; restaurantId: number }
   | { kind: 'cart' } | { kind: 'checkout' } | { kind: 'orders' } | { kind: 'favourites' } | { kind: 'tracking'; orderCode: string }
   | { kind: 'profile'; section: ProfileSection }
   | { kind: 'group' } | { kind: DashboardKind };
+const hashFor = (v: View) => (v.kind === 'partner' ? 'partner-login' : v.kind);
 const LOCAL_KEY = 'suvai.localCart';
 const PENDING_GROUP_KEY = 'suvai.pendingGroupCode';
 function loadLocal(): LocalCartItem[] {
@@ -35,7 +37,11 @@ function loadLocal(): LocalCartItem[] {
 export default function App() {
   const [user, setUser] = useState<UserView | null>(() => currentUser());
   const [view, setView] = useState<View>(() => {
+    // A partner still on a temporary password must change it first,
+    // whatever screen the reload landed on.
+    if (currentUser()?.mustChangePassword) return { kind: 'partner' };
     const hash = window.location.hash.replace('#', '');
+    if (hash === 'partner-login') return { kind: 'partner' };
     return hash === 'admin' || hash === 'restaurant' || hash === 'delivery'
       ? { kind: hash } : { kind: 'home' };
   });
@@ -53,13 +59,13 @@ export default function App() {
     stackRef.current = [...stackRef.current.slice(-49), viewRef.current];
     viewRef.current = next;
     setView(next);
-    window.history.pushState({ suvaiDepth: stackRef.current.length }, '', `#${next.kind}`);
+    window.history.pushState({ suvaiDepth: stackRef.current.length }, '', `#${hashFor(next)}`);
   }, []);
   const replace = useCallback((next: View, stack?: View[]) => {
     if (stack) stackRef.current = stack;
     viewRef.current = next;
     setView(next);
-    window.history.replaceState({ suvaiDepth: stackRef.current.length }, '', `#${next.kind}`);
+    window.history.replaceState({ suvaiDepth: stackRef.current.length }, '', `#${hashFor(next)}`);
   }, []);
   const goBack = useCallback(() => {
     const prev = stackRef.current[stackRef.current.length - 1];
@@ -71,7 +77,7 @@ export default function App() {
     window.history.back();
   }, [replace]);
   useEffect(() => {
-    window.history.replaceState({ suvaiDepth: 0 }, '', `#${viewRef.current.kind}`);
+    window.history.replaceState({ suvaiDepth: 0 }, '', `#${hashFor(viewRef.current)}`);
     const onPop = (e: PopStateEvent) => {
       if (suppressPopRef.current) { suppressPopRef.current = false; return; }
       // Browser Forward: depth greater than our stack — stay put
@@ -221,6 +227,14 @@ export default function App() {
     }
   }
 
+  function handlePartnerDone(partner: UserView) {
+    setUser(partner);
+    const kind = partner.role === 'ADMIN' ? 'admin'
+      : partner.role === 'RESTAURANT' ? 'restaurant'
+        : partner.role === 'DELIVERY' ? 'delivery' : 'home';
+    replace({ kind }, []);
+  }
+
   async function handleLogout() {
     const refreshToken = localStorage.getItem('suvai.refreshToken');
     if (refreshToken) await api.post('/api/v1/auth/logout', { refreshToken }).catch(() => {});
@@ -362,7 +376,7 @@ export default function App() {
             onHome={() => { setPlacedOrder(null); replace({ kind: 'home' }, []); }} />
         </div>
       )}
-      {view.kind !== 'auth' && (
+      {view.kind !== 'auth' && view.kind !== 'partner' && (
         <AiTasteAssistant area={area} loggedIn={!!user}
           onAdd={(dish, restaurant) => void handleQty(dish, restaurant, 1)}
           onOpenRestaurant={(id) => go({ kind: 'menu', restaurantId: id })} />
@@ -428,7 +442,7 @@ export default function App() {
     </>
   );
 
-  const appHeader = view.kind !== 'home' && view.kind !== 'auth' ? (
+  const appHeader = view.kind !== 'home' && view.kind !== 'auth' && view.kind !== 'partner' ? (
     <AppHeader user={user}
       active={view.kind === 'orders' || view.kind === 'tracking' ? 'orders'
         : view.kind === 'group' ? 'group'
@@ -440,7 +454,13 @@ export default function App() {
   ) : null;
 
   if (view.kind === 'auth') {
-    return <>{overlays}<AuthScreen onDone={handleLoginDone} onGuest={() => { pendingAddRef.current = null; goBack(); }} /></>;
+    return <>{overlays}<AuthScreen onDone={handleLoginDone}
+      onGuest={() => { pendingAddRef.current = null; goBack(); }}
+      onPartnerLogin={() => go({ kind: 'partner' })} /></>;
+  }
+  if (view.kind === 'partner') {
+    return <>{overlays}<PartnerLoginScreen onDone={handlePartnerDone}
+      onCustomerLogin={() => go({ kind: 'auth' })} /></>;
   }
   if (view.kind === 'checkout' && user && serverCart && serverCart.itemCount > 0) {
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><CheckoutScreen cart={serverCart} user={user}
@@ -496,7 +516,7 @@ export default function App() {
     const dashProps = {
       user, onBack: goBack,
       onSwitch: (kind: DashboardKind) => go({ kind }),
-      onLogin: () => go({ kind: 'auth' as const }),
+      onLogin: () => go({ kind: 'partner' as const }),
     };
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen">
       {view.kind === 'admin' && <AdminDashboard {...dashProps}
