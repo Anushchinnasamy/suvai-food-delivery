@@ -13,7 +13,7 @@ import { ACTIVE_STATUSES, type DishCardView, type PageResponse, type RestaurantV
 import {
   DashboardShell, StatGrid, StatCard, Section, EmptyState, LoadingRows,
   OrderCard, Notice, RefreshButton, ActionButton, useOrders, useCatalog,
-  money, isToday, timeLabel, errText, type DashboardKind,
+  money, isToday, timeLabel, errText, isAdminRole, type DashboardKind,
 } from './shared';
 
 type OrderFilter = 'ALL' | 'ACTIVE' | 'DELIVERED' | 'CANCELLED';
@@ -38,13 +38,15 @@ const SERVICE_HEALTH_LINKS: { name: string; url: string }[] = [
 
 type HealthState = 'checking' | 'UP' | 'DOWN' | 'unknown';
 
-export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaurant }: {
+export function AdminDashboard({ user, onBack, onSwitch, onLogin, onLogout, onOpenRestaurant }: {
   user: UserView | null;
   onBack: () => void;
   onSwitch: (k: DashboardKind) => void;
   onLogin: () => void;
+  onLogout?: () => void;
   onOpenRestaurant: (id: number) => void;
 }) {
+  const admin = isAdminRole(user?.role);
   const catalog = useCatalog();
   const ordersState = useOrders(!!user);
   const { orders } = ordersState;
@@ -162,9 +164,18 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
       onBack={onBack}
       onSwitch={onSwitch}
       onLogin={onLogin}
+      onLogout={onLogout}
+      sections={[
+        { id: 'admin-overview', label: 'Overview' },
+        { id: 'admin-restaurants', label: 'Restaurants' },
+        { id: 'admin-orders', label: 'Orders' },
+        { id: 'admin-partners', label: 'Partner Accounts' },
+        { id: 'admin-health', label: 'System Health' },
+      ]}
     >
       <Notice text={ordersState.notice} />
 
+      <div id="admin-overview" className="scroll-mt-5">
       <StatGrid>
         <StatCard
           value={catalog.loading ? '…' : String(catalog.restaurants.length)}
@@ -203,8 +214,10 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
           bg="#8A5A00"
         />
       </StatGrid>
+      </div>
 
       <Section
+        id="admin-restaurants"
         title="Restaurants"
         action={(
           <RefreshButton
@@ -248,13 +261,11 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
                 : ''}
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {visibleRestaurants.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => onOpenRestaurant(r.id)}
-                  className="overflow-hidden rounded-card border border-suvai-border bg-suvai-cream/60 text-left transition active:scale-[0.99]"
-                >
+              {visibleRestaurants.map((r) => {
+                // Admin shell is isolated: cards are information only,
+                // never a door into the customer menu screen.
+                const cardCls = 'overflow-hidden rounded-card border border-suvai-border bg-suvai-cream/60 text-left';
+                const inner = (<>
                   {r.imageUrl && (
                     <img
                       src={r.imageUrl}
@@ -290,14 +301,21 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
                       </span>
                     )}
                   </span>
-                </button>
-              ))}
+                </>);
+                return admin ? (
+                  <article key={r.id} className={cardCls}>{inner}</article>
+                ) : (
+                  <button key={r.id} type="button" onClick={() => onOpenRestaurant(r.id)}
+                    className={`${cardCls} transition active:scale-[0.99]`}>{inner}</button>
+                );
+              })}
             </div>
           </>
         )}
       </Section>
 
       <Section
+        id="admin-orders"
         title="Orders"
         action={user ? (
           <RefreshButton onClick={() => { void ordersState.refresh(); }} busy={ordersState.loading} />
@@ -370,7 +388,7 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
         )}
       </Section>
 
-      {user?.role === 'ADMIN' && (
+      {admin && (
         <PartnerAccountsSection restaurants={catalog.restaurants} />
       )}
 
@@ -382,6 +400,7 @@ export function AdminDashboard({ user, onBack, onSwitch, onLogin, onOpenRestaura
       </Section>
 
       <Section
+        id="admin-health"
         title="System health"
         action={<RefreshButton onClick={refreshAll} busy={health === 'checking'} />}
       >
@@ -596,6 +615,7 @@ function PartnerAccountsSection({ restaurants }: { restaurants: RestaurantView[]
 
   return (
     <Section
+      id="admin-partners"
       title="Partner Accounts"
       action={<RefreshButton onClick={() => { void load(); }} busy={loading} />}
     >
