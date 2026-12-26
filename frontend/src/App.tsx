@@ -16,7 +16,7 @@ import { GroupOrderScreen } from './pages/GroupOrderScreen';
 import { AdminDashboard } from './pages/dashboards/AdminDashboard';
 import { RestaurantDashboard } from './pages/dashboards/RestaurantDashboard';
 import { DeliveryDashboard } from './pages/dashboards/DeliveryDashboard';
-import type { DashboardKind } from './pages/dashboards/shared';
+import { dashboardKindForRole, type DashboardKind } from './pages/dashboards/shared';
 import { WelcomeSplash } from './components/WelcomeSplash';
 import { OrderPlacedCelebration } from './components/OrderPlacedCelebration';
 import { useAutoDismiss } from './hooks/useAutoDismiss';
@@ -40,6 +40,9 @@ export default function App() {
     // A partner still on a temporary password must change it first,
     // whatever screen the reload landed on.
     if (currentUser()?.mustChangePassword) return { kind: 'partner' };
+    // Partner accounts live only in their dashboard, whatever the URL.
+    const own = dashboardKindForRole(currentUser()?.role);
+    if (own) return { kind: own };
     const hash = window.location.hash.replace('#', '');
     if (hash === 'partner-login') return { kind: 'partner' };
     return hash === 'admin' || hash === 'restaurant' || hash === 'delivery'
@@ -158,13 +161,13 @@ export default function App() {
   }, []);
 
   const refreshCart = useCallback(async () => {
-    if (!currentUser()) { setServerCart(null); return null; }
+    if (!currentUser() || dashboardKindForRole(currentUser()?.role)) { setServerCart(null); return null; }
     try { const cart = await api.get<CartView>('/api/v1/cart'); setServerCart(cart); return cart; }
     catch { return null; }
   }, []);
   useEffect(() => { refreshCart(); }, [user, refreshCart]);
   const refreshUnread = useCallback(async () => {
-    if (!currentUser()) { setUnread(0); return; }
+    if (!currentUser() || dashboardKindForRole(currentUser()?.role)) { setUnread(0); return; }
     try {
       const r = await api.get<{ unread: number }>('/api/v1/notifications/unread-count');
       setUnread(r.unread);
@@ -229,16 +232,16 @@ export default function App() {
 
   function handlePartnerDone(partner: UserView) {
     setUser(partner);
-    const kind = partner.role === 'ADMIN' ? 'admin'
-      : partner.role === 'RESTAURANT' ? 'restaurant'
-        : partner.role === 'DELIVERY' ? 'delivery' : 'home';
+    const kind = dashboardKindForRole(partner.role) ?? 'home';
     replace({ kind }, []);
   }
 
   async function handleLogout() {
     const refreshToken = localStorage.getItem('suvai.refreshToken');
     if (refreshToken) await api.post('/api/v1/auth/logout', { refreshToken }).catch(() => {});
-    clearSession(); try { localStorage.removeItem(PENDING_GROUP_KEY); } catch { /* noop */ } setUser(null); setServerCart(null); replace({ kind: 'home' }, []);
+    const wasPartner = !!dashboardKindForRole(user?.role);
+    clearSession(); try { localStorage.removeItem(PENDING_GROUP_KEY); } catch { /* noop */ } setUser(null); setServerCart(null);
+    replace(wasPartner ? { kind: 'partner' } : { kind: 'home' }, []);
   }
 
   async function addServer(dish: DishView, restaurant: RestaurantView, replace: boolean) {
@@ -376,7 +379,7 @@ export default function App() {
             onHome={() => { setPlacedOrder(null); replace({ kind: 'home' }, []); }} />
         </div>
       )}
-      {view.kind !== 'auth' && view.kind !== 'partner' && (
+      {view.kind !== 'auth' && view.kind !== 'partner' && !dashboardKindForRole(user?.role) && (
         <AiTasteAssistant area={area} loggedIn={!!user}
           onAdd={(dish, restaurant) => void handleQty(dish, restaurant, 1)}
           onOpenRestaurant={(id) => go({ kind: 'menu', restaurantId: id })} />
@@ -442,7 +445,19 @@ export default function App() {
     </>
   );
 
-  const appHeader = view.kind !== 'home' && view.kind !== 'auth' && view.kind !== 'partner' ? (
+  /* Role isolation: a signed-in partner can only ever be on their own
+   * dashboard (or the forced password-change screen). Any customer
+   * deep link, back-stack entry or stray navigation is replaced. */
+  const ownDashboard = dashboardKindForRole(user?.role);
+  useEffect(() => {
+    if (ownDashboard && view.kind !== ownDashboard && view.kind !== 'partner') {
+      replace({ kind: ownDashboard }, []);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownDashboard, view.kind]);
+
+  const appHeader = !ownDashboard && view.kind !== 'home' && view.kind !== 'auth' && view.kind !== 'partner'
+    && view.kind !== 'admin' && view.kind !== 'restaurant' && view.kind !== 'delivery' ? (
     <AppHeader user={user}
       active={view.kind === 'orders' || view.kind === 'tracking' ? 'orders'
         : view.kind === 'group' ? 'group'
@@ -461,6 +476,22 @@ export default function App() {
   if (view.kind === 'partner') {
     return <>{overlays}<PartnerLoginScreen onDone={handlePartnerDone}
       onCustomerLogin={() => go({ kind: 'auth' })} /></>;
+  }
+  if (ownDashboard) {
+    // Only the partner's own dashboard shell — no customer header,
+    // bottom tab bar, cart, orders, favourites or profile.
+    const dashProps = {
+      user,
+      onBack: () => replace({ kind: ownDashboard }, []),
+      onSwitch: (_kind: DashboardKind) => replace({ kind: ownDashboard }, []),
+      onLogin: () => go({ kind: 'partner' as const }),
+      onLogout: handleLogout,
+    };
+    return <>{overlays}<div key={ownDashboard} className="animate-screen">
+      {ownDashboard === 'admin' && <AdminDashboard {...dashProps} onOpenRestaurant={() => {}} />}
+      {ownDashboard === 'restaurant' && <RestaurantDashboard {...dashProps} />}
+      {ownDashboard === 'delivery' && <DeliveryDashboard {...dashProps} />}
+    </div></>;
   }
   if (view.kind === 'checkout' && user && serverCart && serverCart.itemCount > 0) {
     return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><CheckoutScreen cart={serverCart} user={user}
@@ -518,12 +549,12 @@ export default function App() {
       onSwitch: (kind: DashboardKind) => go({ kind }),
       onLogin: () => go({ kind: 'partner' as const }),
     };
-    return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen">
+    return <>{overlays}<div key={view.kind} className="animate-screen">
       {view.kind === 'admin' && <AdminDashboard {...dashProps}
         onOpenRestaurant={(id) => go({ kind: 'menu', restaurantId: id })} />}
       {view.kind === 'restaurant' && <RestaurantDashboard {...dashProps} />}
       {view.kind === 'delivery' && <DeliveryDashboard {...dashProps} />}
-    </div><BottomNav active="none" onNavigate={navigate} /></>;
+    </div></>;
   }
   return (
     <>{overlays}
