@@ -348,12 +348,12 @@ function EditProfile({ name, user, profile, toast, done }: {
         </div>
         <div>
           <label className="text-sm text-suvai-muted">Phone Number</label>
-          <input className={fieldCls(false)} value={profile?.mobile ?? user.mobile} disabled />
+          <input className={fieldCls(false)} value={profile?.mobile ?? user.mobile ?? ''} disabled />
           <p className="mt-1 text-xs text-suvai-muted">Mobile is your login ID — change requires OTP verification.</p>
         </div>
         <div>
           <label className="text-sm text-suvai-muted">Referral Code</label>
-          <input className={fieldCls(false)} value={profile?.referralCode ?? user.referralCode} disabled />
+          <input className={fieldCls(false)} value={profile?.referralCode ?? user.referralCode ?? ''} disabled />
         </div>
       </div>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
