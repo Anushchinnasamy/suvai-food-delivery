@@ -33,11 +33,13 @@ const Arrow = ({ className = 'h-5 w-5' }: { className?: string }) => (
  * to a forced change-password form before handing over to App,
  * which routes by role.
  */
-export function PartnerLoginScreen({ onDone, onCustomerLogin }: {
+export function PartnerLoginScreen({ onDone, onCustomerLogin, onGuest }: {
   /** Called with the signed-in partner once login (and any forced
    *  password change) is complete; App routes by role. */
   onDone: (user: UserView) => void;
   onCustomerLogin: () => void;
+  /** Skip partner login and browse as a guest on customer home. */
+  onGuest?: () => void;
 }) {
   // A stored partner session that still owes a password change goes
   // straight to the change form, even after a reload.
@@ -199,6 +201,13 @@ export function PartnerLoginScreen({ onDone, onCustomerLogin }: {
             <span className="ml-3 h-px w-24 bg-white/30" />
           </p>
         </div>
+
+        {onGuest && (
+          <button type="button" onClick={onGuest}
+            className="absolute right-4 top-4 z-20 rounded-full bg-suvai-cream px-4 py-1.5 text-sm font-semibold text-suvai-ink shadow transition hover:bg-white lg:hidden">
+            Skip
+          </button>
+        )}
       </section>
 
       {/* ---------- Right: cream curved panel ---------- */}
@@ -213,6 +222,13 @@ export function PartnerLoginScreen({ onDone, onCustomerLogin }: {
         <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-suvai-accentSoft/70 blur-2xl" />
         <div aria-hidden className="pointer-events-none absolute -bottom-28 -left-10 h-64 w-64 rounded-full bg-suvai-accentSoft/60 blur-2xl" />
         <Leaf className="pointer-events-none absolute -right-4 -top-3 h-36 w-36 rotate-[130deg] text-suvai-accentSoft" />
+
+        {onGuest && (
+          <button type="button" onClick={onGuest}
+            className="absolute right-6 top-6 z-20 hidden rounded-full border border-suvai-border bg-suvai-surface px-4 py-1.5 text-sm font-semibold text-suvai-muted transition hover:text-suvai-ink lg:block">
+            Skip
+          </button>
+        )}
 
         <div className="relative z-10 mx-auto flex h-full w-full max-w-[480px] flex-col justify-center overflow-y-auto px-6 py-10 sm:px-10 lg:py-8">
           {step === 'login' ? (
@@ -263,6 +279,13 @@ export function PartnerLoginScreen({ onDone, onCustomerLogin }: {
                 Ordering food instead?{' '}
                 <span className="font-semibold underline underline-offset-4">Customer login</span>
               </button>
+              {onGuest && (
+                <button type="button" onClick={onGuest}
+                  className="mx-auto mt-3 block text-sm font-medium text-suvai-muted transition hover:text-suvai-ink">
+                  Just browsing?{' '}
+                  <span className="font-semibold underline underline-offset-4">Continue as guest</span>
+                </button>
+              )}
             </form>
           ) : (
             <form key="change" onSubmit={submitChange} className="animate-fade-up" noValidate>
