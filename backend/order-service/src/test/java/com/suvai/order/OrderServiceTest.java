@@ -32,6 +32,7 @@ class OrderServiceTest {
             if(p.id==null)p.id=nextPartnerId++; return p;});
         when(orders.findAll()).thenReturn(List.of());
         when(orders.findByStatusIn(anyList())).thenReturn(List.of());
+        when(orders.findByStatusInForUpdate(anyList())).thenReturn(List.of());
         // orders.save is stubbed per test (placement tests need store semantics)
         notifications=mock(NotificationClient.class);
         profile=mock(ProfileClient.class);
@@ -39,7 +40,7 @@ class OrderServiceTest {
         catalogClient=mock(CatalogClient.class);
         groupClient=mock(GroupClient.class);
         return new OrderService(orders,coupons,events,partners,cart,pay,wallet,
-            notifications,profile,authClient,catalogClient,groupClient,progression,25);
+            notifications,profile,authClient,catalogClient,groupClient,progression,60,60,180,120,60,60,60);
     }
     private OrderService adminSvc(OrderRepository orders){
         return svc(orders,mock(CouponRepository.class),mock(CartClient.class),
@@ -347,12 +348,12 @@ class OrderServiceTest {
         when(orders.findByOrderCode(anyString()))
             .thenAnswer(i->Optional.ofNullable(byCode.get(i.getArgument(0))));
         var reverted=svc.unassignDeliveryPartner("SUVA");
-        assertEquals("PREPARING",reverted.status()); // waits for a new assignment
+        assertEquals("WAITING_PARTNER_ASSIGNMENT",reverted.status());
         assertNull(reverted.deliveryPartner()); assertNull(reverted.assignedAt());
         var captor=ArgumentCaptor.forClass(OrderStatusEvent.class);
         verify(events,atLeastOnce()).save(captor.capture());
         assertTrue(captor.getAllValues().stream().anyMatch(e->
-            "PARTNER_ASSIGNED".equals(e.fromStatus)&&"PREPARING".equals(e.toStatus)));
+            "PARTNER_ASSIGNED".equals(e.fromStatus)&&"WAITING_PARTNER_ASSIGNMENT".equals(e.toStatus)));
         var early=svc.unassignDeliveryPartner("SUVL");
         assertEquals("PLACED",early.status()); assertNull(early.deliveryPartner());
         assertEquals(409,assertThrows(ApiException.class,
@@ -398,7 +399,7 @@ class OrderServiceTest {
         assertEquals("COD_COLLECTED",delivered.paymentStatus());
         verify(profile).orderDelivered(7L,"SUV3",300);
     }
-    @Test void progressionWaitsForAssignmentWhilePreparing(){
+    @Test void progressionWaitsForAssignmentThenCompletesAfterAssign(){
         OrderRepository orders=mock(OrderRepository.class);
         var svc=svc(orders,mock(CouponRepository.class),mock(CartClient.class),
             mock(PaymentClient.class),mock(WalletClient.class),true);
@@ -406,18 +407,41 @@ class OrderServiceTest {
         Order preparingUnassigned=order("SUV1","PREPARING");
         Order preparingAssigned=order("SUV2","PREPARING");
         preparingAssigned.assignedPartner=rider;
+        Order waiting=order("SUV5","WAITING_PARTNER_ASSIGNMENT");
         Order partnerAssigned=order("SUV3","PARTNER_ASSIGNED");
-        partnerAssigned.assignedPartner=rider;
+        partnerAssigned.assignedPartner=rider; partnerAssigned.assignedAt=Instant.now();
         Order placed=order("SUV4","PLACED");
-        for(Order o:List.of(preparingUnassigned,preparingAssigned,partnerAssigned,placed))
-            o.updatedAt=Instant.now().minusSeconds(120);
-        when(orders.findByStatusIn(anyList())).thenReturn(
-            List.of(preparingUnassigned,preparingAssigned,partnerAssigned,placed));
+        Order cancelled=order("SUV6","CANCELLED");
+        // Long overdue: pre-assignment orders stop at waiting, assigned
+        // orders catch up all the way to DELIVERED in one poll.
+        for(Order o:List.of(preparingUnassigned,preparingAssigned,waiting,partnerAssigned,placed,cancelled))
+            o.updatedAt=Instant.now().minusSeconds(3600);
+        when(orders.findByStatusInForUpdate(anyList())).thenReturn(
+            List.of(preparingUnassigned,preparingAssigned,waiting,partnerAssigned,placed));
         svc.advanceActiveOrders();
-        assertEquals("PREPARING",preparingUnassigned.status); // waits for admin assign
-        assertEquals("PARTNER_ASSIGNED",preparingAssigned.status);
-        assertEquals("PICKED_UP",partnerAssigned.status);
-        assertEquals("ACCEPTED",placed.status);
+        assertEquals("WAITING_PARTNER_ASSIGNMENT",preparingUnassigned.status);
+        assertEquals("DELIVERED",preparingAssigned.status); // assigned early: skips waiting
+        assertEquals("WAITING_PARTNER_ASSIGNMENT",waiting.status); // stopped until admin assigns
+        assertEquals("DELIVERED",partnerAssigned.status);
+        assertEquals("COD_COLLECTED",partnerAssigned.paymentStatus);
+        assertEquals("WAITING_PARTNER_ASSIGNMENT",placed.status); // PLACED->...->waiting, then stops
+        assertEquals("CANCELLED",cancelled.status);
+        verify(profile).orderDelivered(7L,"SUV3",300);
+        // Not yet due: a just-assigned order stays PARTNER_ASSIGNED.
+        Order fresh=order("SUV7","PARTNER_ASSIGNED");
+        fresh.assignedPartner=rider; fresh.updatedAt=Instant.now();
+        when(orders.findByStatusInForUpdate(anyList())).thenReturn(List.of(fresh));
+        svc.advanceActiveOrders();
+        assertEquals("PARTNER_ASSIGNED",fresh.status);
+        // Assigning the waiting order restarts background completion.
+        when(orders.findByOrderCode("SUV5")).thenReturn(Optional.of(waiting));
+        when(partners.findById(1L)).thenReturn(Optional.of(rider));
+        var assigned=svc.assignDeliveryPartner("SUV5",new OrderService.AssignPartnerRequest(1L));
+        assertEquals("PARTNER_ASSIGNED",assigned.status());
+        waiting.updatedAt=Instant.now().minusSeconds(3600);
+        when(orders.findByStatusInForUpdate(anyList())).thenReturn(List.of(waiting));
+        svc.advanceActiveOrders();
+        assertEquals("DELIVERED",waiting.status);
     }
     @Test void adminOrderDetailEnrichesCustomerRestaurantAndGroup(){
         OrderRepository orders=mock(OrderRepository.class);
