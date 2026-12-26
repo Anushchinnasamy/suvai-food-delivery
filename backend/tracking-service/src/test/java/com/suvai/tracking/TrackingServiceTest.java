@@ -40,7 +40,7 @@ class TrackingServiceTest {
                 TrackingService.FLOW.get(i),"step",t0.plusSeconds(i*120L)));
         return new OrderClient.Order(1L,"SUV123",7L,status,"Biryani House",3L,
             List.of(new OrderClient.Item(101L,"Chicken Biryani",false,299,1,299)),
-            "Flat 4B, OMR","Anush",349,"UPI","PAID",0,35,t0,ev,partner);
+            "Flat 4B, OMR","Anush",349,"UPI","PAID",0,35,35,null,t0,ev,partner);
     }
     private OrderClient.DeliveryPartner realPartner(String name){
         return new OrderClient.DeliveryPartner(5L,name,"9000011111","Adyar",
@@ -74,6 +74,23 @@ class TrackingServiceTest {
         assertEquals("Waiting for partner assignment",v.timeline().get(3).label());
         assertEquals("current",v.timeline().get(3).state());
         assertNull(v.partner());
+    }
+    @Test void delayedWaitingEtaMovesForward(){
+        Instant created=Instant.now().minusSeconds(40*60);
+        Instant waitingSince=created.plusSeconds(15*60);
+        var ev=List.of(
+            new OrderClient.Event(null,"PLACED","step",created),
+            new OrderClient.Event("PREPARING","WAITING_PARTNER_ASSIGNMENT","step",waitingSince));
+        var delayedOrder=new OrderClient.Order(1L,"SUV123",7L,
+            "WAITING_PARTNER_ASSIGNMENT","Biryani House",3L,
+            List.of(new OrderClient.Item(101L,"Chicken Biryani",false,299,1,299)),
+            "Flat 4B, OMR","Anush",349,"UPI","PAID",0,20,35,null,created,ev,null);
+        var v=svc(delayedOrder).track(7L,"SUV123");
+        assertEquals(20,v.etaMinutes());
+        assertTrue(v.delayed());
+        assertTrue(v.delayMinutes()>=24&&v.delayMinutes()<=26);
+        assertTrue(v.etaAt().isAfter(v.originalEtaAt()));
+        assertNotNull(v.etaUpdatedAt());
     }
     @Test void otpGeneratedAndStable(){
         var svc=svc(order("PREPARING"));
