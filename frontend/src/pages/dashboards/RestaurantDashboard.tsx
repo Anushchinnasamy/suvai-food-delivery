@@ -11,14 +11,14 @@
  * Guests / non-restaurant accounts get an honest sign-in state only.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type UserView } from '../../api/client';
+import { api, saveSession, updateStoredUser, type AuthTokens, type UserView } from '../../api/client';
 import {
   statusLabel, type AreaView, type OrderView, type PartnerDish, type PartnerRestaurant,
 } from '../../api/types';
 import {
   ActionButton, BarList, ChartCard, DashboardShell, DonutChart, EmptyState,
   LoadingRows, Modal, Notice, OrderCard, RefreshButton, Section, StatCard,
-  StatGrid, Toggle, TrendChart, dayBuckets, errText, inThisWeek, inputCls,
+  StatGrid, Toggle, TrendChart, WakingBanner, dayBuckets, errText, inThisWeek, inputCls,
   isToday, labelCls, money, statusSlices, timeLabel, useNotice, useOrderDetail,
   type DashboardKind,
 } from './shared';
@@ -87,6 +87,8 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [waking, setWaking] = useState(false);
+  const slowOpts = useMemo(() => ({ onSlow: () => setWaking(true) }), []);
 
   const [dishModal, setDishModal] = useState<{ dish: PartnerDish | null; form: DishForm } | null>(null);
   const [dishFormError, setDishFormError] = useState<string | null>(null);
@@ -95,38 +97,45 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
 
   const loadRestaurant = useCallback(async () => {
     try {
-      setRestaurant(await api.getFresh<PartnerRestaurant>('/api/v1/catalog/partner/restaurant'));
+      setRestaurant(await api.getFresh<PartnerRestaurant>('/api/v1/catalog/partner/restaurant', slowOpts));
       setRestError(null);
     } catch (e) {
       setRestError(errText(e, 'Could not load your linked restaurant.'));
     }
-  }, []);
+  }, [slowOpts]);
   const loadDishes = useCallback(async () => {
     try {
-      setDishes(await api.getFresh<PartnerDish[]>('/api/v1/catalog/partner/dishes'));
-    } catch { /* menu tab surfaces its own error */ }
-  }, []);
+      const list = await api.getFresh<PartnerDish[]>('/api/v1/catalog/partner/dishes', slowOpts);
+      setDishes(list);
+      setMenuDishes((prev) => (prev.length ? prev : list));
+      setMenuError(null);
+    } catch (e) {
+      setMenuError(errText(e, 'Could not load your menu.'));
+    }
+  }, [slowOpts]);
   const loadMenu = useCallback(async (search: string, category: string) => {
     setMenuLoading(true);
     try {
       const q = new URLSearchParams();
       if (search.trim()) q.set('search', search.trim());
       if (category) q.set('category', category);
-      setMenuDishes(await api.getFresh<PartnerDish[]>(
-        `/api/v1/catalog/partner/dishes${q.toString() ? `?${q}` : ''}`));
+      const list = await api.getFresh<PartnerDish[]>(
+        `/api/v1/catalog/partner/dishes${q.toString() ? `?${q}` : ''}`, slowOpts);
+      setMenuDishes(list);
+      if (!search.trim() && !category) setDishes(list);
       setMenuError(null);
     } catch (e) {
       setMenuError(errText(e, 'Could not load your menu.'));
-    } finally { setMenuLoading(false); }
-  }, []);
+    } finally { setMenuLoading(false); setWaking(false); }
+  }, [slowOpts]);
   const loadOrders = useCallback(async () => {
     try {
-      setOrders(await api.getFresh<OrderView[]>('/api/v1/orders/partner/restaurant/orders'));
+      setOrders(await api.getFresh<OrderView[]>('/api/v1/orders/partner/restaurant/orders', slowOpts));
       setOrdersError(null);
     } catch (e) {
       setOrdersError(errText(e, 'Could not load your orders.'));
     }
-  }, []);
+  }, [slowOpts]);
   const loadFilteredOrders = useCallback(async (search: string, status: string) => {
     setOrdersLoading(true);
     try {
@@ -134,16 +143,20 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
       if (search.trim()) q.set('search', search.trim());
       if (status) q.set('status', status);
       setFilteredOrders(await api.getFresh<OrderView[]>(
-        `/api/v1/orders/partner/restaurant/orders${q.toString() ? `?${q}` : ''}`));
+        `/api/v1/orders/partner/restaurant/orders${q.toString() ? `?${q}` : ''}`, slowOpts));
       setOrdersError(null);
     } catch (e) {
       setOrdersError(errText(e, 'Could not load your orders.'));
     } finally { setOrdersLoading(false); }
-  }, []);
+  }, [slowOpts]);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([loadRestaurant(), loadDishes(), loadOrders()]);
-    setLoaded(true);
+    try {
+      await Promise.all([loadRestaurant(), loadDishes(), loadOrders()]);
+    } finally {
+      setLoaded(true);
+      setWaking(false);
+    }
   }, [loadRestaurant, loadDishes, loadOrders]);
 
   useEffect(() => { if (roleOk) void refreshAll(); }, [roleOk, refreshAll]);
@@ -365,10 +378,11 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
     <>
       <Notice key={noticeSeq} text={notice} kind={noticeKind} onClose={clear}
         timeoutMs={noticeKind === 'error' ? 6000 : 3500} />
+      {waking && <WakingBanner />}
       {restError && !restaurant && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card border border-[#E5B7AE] bg-[#FDF1EF] p-4 text-sm font-semibold text-[#9C2B1B] shadow-card">
-          <p className="min-w-0 flex-1">{restError} Your account may not be linked to a restaurant yet — ask the admin to link it.</p>
-          <RefreshButton onClick={() => void refreshAll()} />
+          <p className="min-w-0 flex-1">{restError}</p>
+          <ActionButton onClick={() => void refreshAll()}>Retry</ActionButton>
         </div>
       )}
       {!loaded && !restaurant ? <LoadingRows label="Loading your kitchen" /> : null}
@@ -547,7 +561,15 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
           {ordersLoading && filteredOrders.length === 0 ? (
             <div className="mt-4"><LoadingRows label="Loading orders" /></div>
           ) : ordersError && filteredOrders.length === 0 ? (
-            <div className="mt-4"><EmptyState title="Orders could not be loaded" body={ordersError} /></div>
+            <div className="mt-4">
+              <EmptyState title="Orders could not be loaded" body={ordersError}
+                action={(
+                  <ActionButton busy={ordersLoading}
+                    onClick={() => void loadFilteredOrders(orderSearch, orderStatus)}>
+                    Retry loading orders
+                  </ActionButton>
+                )} />
+            </div>
           ) : filteredOrders.length === 0 ? (
             <div className="mt-4">
               <EmptyState title="No orders match"
@@ -598,10 +620,21 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
+          {waking && menuDishes.length === 0 && (
+            <div className="mt-4"><WakingBanner label="Waking up your menu…" /></div>
+          )}
           {menuLoading && menuDishes.length === 0 ? (
             <div className="mt-4"><LoadingRows label="Loading menu" /></div>
           ) : menuError && menuDishes.length === 0 ? (
-            <div className="mt-4"><EmptyState title="Menu could not be loaded" body={menuError} /></div>
+            <div className="mt-4">
+              <EmptyState title="Menu could not be loaded" body={menuError}
+                action={(
+                  <ActionButton busy={menuLoading}
+                    onClick={() => void loadMenu(dishSearch, dishCategory)}>
+                    Retry loading menu
+                  </ActionButton>
+                )} />
+            </div>
           ) : menuDishes.length === 0 ? (
             <div className="mt-4">
               <EmptyState title={dishSearch || dishCategory ? 'No dishes match' : 'Your menu is empty'}
@@ -673,38 +706,27 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
       )}
 
       {tab === 'profile' && (
-        restaurant
-          ? <ProfileForm key={`${restaurant.id}-${restaurant.openNow}-${restaurant.name}`} restaurant={restaurant} areas={areas}
-              user={user} busy={busyKey === 'profile'}
-              onSave={(payload) => mutate('profile',
-                () => api.put('/api/v1/catalog/partner/restaurant', payload),
-                'Restaurant profile saved to the backend.', loadRestaurant)} />
-          : (
-            <Section title="Restaurant profile">
-              {restError
-                ? <EmptyState title="Profile could not be loaded" body={restError} />
-                : <LoadingRows label="Loading restaurant profile" />}
-            </Section>
-          )
+        <ProfileTab
+          key={restaurant ? `${restaurant.id}-${restaurant.openNow}-${restaurant.name}` : 'pending'}
+          restaurant={restaurant} areas={areas} user={user}
+          restError={restError} waking={waking} busy={busyKey === 'profile'}
+          onRetry={() => void refreshAll()} onLogout={onLogout}
+          show={show} showError={showError}
+          onSave={(payload) => mutate('profile',
+            () => api.put('/api/v1/catalog/partner/restaurant', payload),
+            'Restaurant profile saved.', loadRestaurant)} />
       )}
 
       {dishModal && (
-        <Modal title={dishModal.dish ? `Edit ${dishModal.dish.name}` : 'Add a dish'}
-          subtitle="Saved straight to your live menu on the backend"
+        <Modal bare fullHeightMobile wide
+          title={dishModal.dish ? `Edit ${dishModal.dish.name}` : 'Add a dish'}
           onClose={() => setDishModal(null)}>
-          <DishFormFields form={dishModal.form} categories={categories}
-            onChange={(form) => setDishModal({ ...dishModal, form })} />
-          {dishFormError && (
-            <p role="alert" className="mt-3 rounded-card border border-[#E5B7AE] bg-[#FDF1EF] px-4 py-3 text-sm font-semibold text-[#9C2B1B]">
-              {dishFormError}
-            </p>
-          )}
-          <div className="mt-5 flex flex-wrap gap-2">
-            <ActionButton busy={busyKey === 'dish-modal'} onClick={() => void saveDish()}>
-              {dishModal.dish ? 'Save changes' : 'Add dish to menu'}
-            </ActionButton>
-            <ActionButton tone="ghost" onClick={() => setDishModal(null)}>Cancel</ActionButton>
-          </div>
+          <DishEditor
+            form={dishModal.form} categories={categories} editing={!!dishModal.dish}
+            restaurantName={restaurant?.name ?? 'your restaurant'}
+            error={dishFormError} busy={busyKey === 'dish-modal'}
+            onChange={(form) => setDishModal({ ...dishModal, form })}
+            onSave={() => void saveDish()} onClose={() => setDishModal(null)} />
         </Modal>
       )}
       {detailModal}
@@ -723,113 +745,266 @@ function restaurantPayload(r: PartnerRestaurant) {
   };
 }
 
-function DishFormFields({ form, categories, onChange }: {
-  form: DishForm; categories: string[]; onChange: (f: DishForm) => void;
+/* ================= Add / Edit dish — heritage editor ================= */
+
+const SPICE_OPTIONS = [
+  { value: '', label: 'Not classified', flames: 0 },
+  { value: 'MILD', label: 'Mild', flames: 1 },
+  { value: 'MEDIUM', label: 'Medium', flames: 2 },
+  { value: 'HOT', label: 'Hot', flames: 3 },
+];
+const MEAL_LABELS: Record<string, string> = {
+  BREAKFAST: '☀ Breakfast', LUNCH: '◐ Lunch', DINNER: '☾ Dinner',
+  SNACKS: '✦ Snacks', DESSERTS: '❀ Desserts', ALL_DAY: '♨ All day',
+};
+
+function EditorSection({ step, title, hint, children }: {
+  step: string; title: string; hint: string; children: React.ReactNode;
+}) {
+  return (
+    <section className="suvai-dish-section">
+      <header className="mb-3 flex items-baseline gap-2.5">
+        <span aria-hidden className="suvai-dish-step">{step}</span>
+        <span>
+          <h4 className="font-display text-base font-extrabold leading-tight">{title}</h4>
+          <p className="text-xs text-suvai-muted">{hint}</p>
+        </span>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function DishEditor({ form, categories, editing, restaurantName, error, busy, onChange, onSave, onClose }: {
+  form: DishForm; categories: string[]; editing: boolean; restaurantName: string;
+  error: string | null; busy: boolean;
+  onChange: (f: DishForm) => void; onSave: () => void; onClose: () => void;
 }) {
   const set = (patch: Partial<DishForm>) => onChange({ ...form, ...patch });
   const toggleTag = (tag: string) => set({
     mealTags: form.mealTags.includes(tag)
       ? form.mealTags.filter((t) => t !== tag) : [...form.mealTags, tag],
   });
+  const price = Number(form.price);
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <label className="block">
-        <span className={labelCls}>Dish name *</span>
-        <input value={form.name} onChange={(e) => set({ name: e.target.value })}
-          placeholder="Masala Dosa" className={inputCls} />
-      </label>
-      <label className="block">
-        <span className={labelCls}>Category *</span>
-        <input value={form.category} list="suvai-dish-categories"
-          onChange={(e) => set({ category: e.target.value })}
-          placeholder="Dosa, Biryani, Beverages…" className={inputCls} />
-        <datalist id="suvai-dish-categories">
-          {categories.map((c) => <option key={c} value={c} />)}
-        </datalist>
-      </label>
-      <label className="block">
-        <span className={labelCls}>Price (₹) *</span>
-        <input type="number" min="1" step="1" value={form.price}
-          onChange={(e) => set({ price: e.target.value })} placeholder="149" className={inputCls} />
-      </label>
-      <label className="block">
-        <span className={labelCls}>Spice level</span>
-        <select value={form.spiceLevel} onChange={(e) => set({ spiceLevel: e.target.value })} className={inputCls}>
-          <option value="">Not classified</option>
-          <option value="MILD">Mild</option>
-          <option value="MEDIUM">Medium</option>
-          <option value="HOT">Hot</option>
-        </select>
-      </label>
-      <label className="block sm:col-span-2">
-        <span className={labelCls}>Description</span>
-        <textarea value={form.description} rows={3}
-          onChange={(e) => set({ description: e.target.value })}
-          placeholder="Crisp golden dosa, spiced potato masala, sambar and three chutneys…"
-          className={inputCls} />
-      </label>
-      <div className="sm:col-span-2">
-        <span className={labelCls}>Meal tags</span>
-        <div className="flex flex-wrap gap-2">
-          {MEAL_TAGS.map((tag) => (
-            <button key={tag} type="button" aria-pressed={form.mealTags.includes(tag)}
-              onClick={() => toggleTag(tag)}
-              className={`rounded-full px-3.5 py-1.5 font-display text-xs font-extrabold transition active:scale-95 ${
-                form.mealTags.includes(tag)
-                  ? 'bg-[#124A2A] text-[#FFF3E2]' : 'border border-suvai-border bg-suvai-cream/60'}`}>
-              {tag.replace('_', ' ')}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-2">
-        {([['veg', 'Vegetarian'], ['bestseller', 'Bestseller'], ['available', 'Available to customers']] as const)
-          .map(([key, label]) => (
-            <span key={key} className="flex items-center gap-2">
-              <span className="text-sm font-semibold">{label}</span>
-              <Toggle checked={form[key]} label={label} onChange={(v) => set({ [key]: v })} />
+    <div className="suvai-dish-editor flex min-h-full flex-col">
+      {/* Hero preview header */}
+      <div className="suvai-dish-hero relative shrink-0 overflow-hidden">
+        <img key={form.imageUrl} src={form.imageUrl || DISH_PRESETS[0]} alt=""
+          className="suvai-dish-hero-img absolute inset-0 h-full w-full object-cover" />
+        <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-[#082B18]/95 via-[#082B18]/45 to-transparent" />
+        <div aria-hidden className="suvai-kolam absolute inset-0 opacity-60" />
+        <button type="button" onClick={onClose} aria-label="Close dish editor"
+          className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-10 rounded-full bg-black/45 px-3.5 py-2 font-display text-sm font-bold text-white backdrop-blur transition active:scale-95">
+          ✕ Close
+        </button>
+        <div className="relative flex min-h-52 flex-col justify-end p-5 text-[#FFF3E2] sm:min-h-60 sm:p-7">
+          <p className="font-script text-2xl text-[#EBCB8B]">
+            {editing ? 'refine the recipe' : 'fresh from the kitchen'}
+          </p>
+          <h3 className="mt-0.5 font-display text-3xl font-extrabold leading-tight sm:text-4xl">
+            {form.name.trim() || (editing ? 'Edit dish' : 'Add a dish')}
+          </h3>
+          <p className="mt-1 text-sm text-[#FFF3E2]/85">
+            {restaurantName}{form.category.trim() ? ` · ${form.category.trim()}` : ''}
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className={`rounded-full px-3 py-1 text-xs font-extrabold ${form.veg ? 'bg-[#176B34] text-white' : 'bg-[#9C2B1B] text-white'}`}>
+              {form.veg ? '● Veg' : '● Non-veg'}
             </span>
-          ))}
-      </div>
-      <div className="sm:col-span-2">
-        <span className={labelCls}>Dish photo — pick a preset or paste your own URL</span>
-        <div className="grid max-h-44 grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6">
-          {DISH_PRESETS.map((src) => (
-            <button key={src} type="button" onClick={() => set({ imageUrl: src })}
-              aria-pressed={form.imageUrl === src} aria-label={`Use photo ${src.split('/').pop()}`}
-              className={`suvai-preset-img overflow-hidden rounded-card ${form.imageUrl === src ? 'ring-4 ring-[#C48A1A]' : 'ring-1 ring-suvai-border'}`}>
-              <img src={src} alt="" loading="lazy" className="h-14 w-full object-cover" />
-            </button>
-          ))}
+            {form.bestseller && (
+              <span className="rounded-full bg-[#C48A1A] px-3 py-1 text-xs font-extrabold text-[#2A1A00]">★ Bestseller</span>
+            )}
+            <span className={`rounded-full px-3 py-1 text-xs font-extrabold ${form.available ? 'bg-[#FFF3E2] text-[#124A2A]' : 'bg-black/50 text-white'}`}>
+              {form.available ? 'Live for customers' : 'Hidden from customers'}
+            </span>
+            {price > 0 && (
+              <span className="ml-auto font-display text-2xl font-extrabold text-[#EBCB8B]">{money(price)}</span>
+            )}
+          </div>
         </div>
-        <input value={form.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })}
-          placeholder="/images/dishes/dosa.jpg or https://…" aria-label="Custom image URL"
-          className={`${inputCls} mt-2`} />
-        {form.imageUrl && (
-          <img src={form.imageUrl} alt="Dish preview" className="mt-2 h-28 w-full rounded-card object-cover" />
+      </div>
+
+      {/* Grouped form */}
+      <div className="flex-1 space-y-4 p-4 sm:p-6">
+        <EditorSection step="1" title="Basics" hint="What customers see first on the menu">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className={labelCls}>Dish name *</span>
+              <input value={form.name} onChange={(e) => set({ name: e.target.value })}
+                placeholder="Masala Dosa" autoFocus={!editing} className={inputCls} />
+            </label>
+            <label className="block">
+              <span className={labelCls}>Category *</span>
+              <input value={form.category} list="suvai-dish-categories"
+                onChange={(e) => set({ category: e.target.value })}
+                placeholder="Dosa, Biryani, Beverages…" className={inputCls} />
+              <datalist id="suvai-dish-categories">
+                {categories.map((c) => <option key={c} value={c} />)}
+              </datalist>
+            </label>
+            <label className="block sm:col-span-2">
+              <span className={labelCls}>Description</span>
+              <textarea value={form.description} rows={3}
+                onChange={(e) => set({ description: e.target.value })}
+                placeholder="Crisp golden dosa, spiced potato masala, sambar and three chutneys…"
+                className={inputCls} />
+            </label>
+          </div>
+          <div className="mt-3">
+            <span className={labelCls}>Veg or non-veg</span>
+            <div className="suvai-segmented" role="group" aria-label="Veg or non-veg">
+              <button type="button" aria-pressed={form.veg} onClick={() => set({ veg: true })}
+                className={form.veg ? 'is-active is-veg' : ''}>
+                <span aria-hidden className="suvai-veg-dot bg-[#176B34]" /> Vegetarian
+              </button>
+              <button type="button" aria-pressed={!form.veg} onClick={() => set({ veg: false })}
+                className={!form.veg ? 'is-active is-nonveg' : ''}>
+                <span aria-hidden className="suvai-veg-dot bg-[#9C2B1B]" /> Non-vegetarian
+              </button>
+            </div>
+          </div>
+        </EditorSection>
+
+        <EditorSection step="2" title="Pricing" hint="The price customers pay for this dish">
+          <label className="block max-w-xs">
+            <span className={labelCls}>Price (₹) *</span>
+            <span className="suvai-price-input">
+              <span aria-hidden>₹</span>
+              <input type="number" min="1" step="1" inputMode="numeric" value={form.price}
+                onChange={(e) => set({ price: e.target.value })} placeholder="149" />
+            </span>
+          </label>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {[99, 149, 199, 249, 299].map((v) => (
+              <button key={v} type="button" onClick={() => set({ price: String(v) })}
+                aria-pressed={price === v}
+                className={`rounded-full px-3.5 py-1.5 font-display text-xs font-extrabold transition active:scale-95 ${
+                  price === v ? 'bg-[#124A2A] text-[#FFF3E2]' : 'border border-suvai-border bg-suvai-cream/60'}`}>
+                ₹{v}
+              </button>
+            ))}
+          </div>
+        </EditorSection>
+
+        <EditorSection step="3" title="Classification" hint="Helps customers find it at the right time">
+          <span className={labelCls}>Spice level</span>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Spice level">
+            {SPICE_OPTIONS.map((o) => (
+              <button key={o.value || 'none'} type="button" aria-pressed={form.spiceLevel === o.value}
+                onClick={() => set({ spiceLevel: o.value })}
+                className={`suvai-spice-chip ${form.spiceLevel === o.value ? 'is-active' : ''}`}>
+                {o.flames > 0 && (
+                  <span aria-hidden className="tracking-tight">{'🌶'.repeat(o.flames)}</span>
+                )}
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <span className={`${labelCls} mt-4`}>Meal tags</span>
+          <div className="flex flex-wrap gap-2">
+            {MEAL_TAGS.map((tag) => (
+              <button key={tag} type="button" aria-pressed={form.mealTags.includes(tag)}
+                onClick={() => toggleTag(tag)}
+                className={`rounded-full px-3.5 py-2 font-display text-xs font-extrabold transition active:scale-95 ${
+                  form.mealTags.includes(tag)
+                    ? 'bg-[#124A2A] text-[#FFF3E2] shadow-card' : 'border border-suvai-border bg-suvai-cream/60'}`}>
+                {MEAL_LABELS[tag] ?? tag}
+              </button>
+            ))}
+          </div>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            {([['bestseller', '★ Bestseller badge', 'Highlight it on the menu'],
+              ['available', 'Available to customers', 'Turn off to hide it instantly']] as const)
+              .map(([key, label, hint]) => (
+                <div key={key} className="flex items-center justify-between gap-3 rounded-card border border-suvai-border bg-suvai-cream/50 px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-bold">{label}</span>
+                    <span className="block text-xs text-suvai-muted">{hint}</span>
+                  </span>
+                  <Toggle checked={form[key]} label={label} onChange={(v) => set({ [key]: v })} />
+                </div>
+              ))}
+          </div>
+        </EditorSection>
+
+        <EditorSection step="4" title="Presentation" hint="A mouth-watering photo sells the dish">
+          <div className="suvai-preset-strip" role="group" aria-label="Dish photo presets">
+            {DISH_PRESETS.map((src) => (
+              <button key={src} type="button" onClick={() => set({ imageUrl: src })}
+                aria-pressed={form.imageUrl === src}
+                aria-label={`Use photo ${src.split('/').pop()?.replace('.jpg', '').replace(/-/g, ' ')}`}
+                className={`suvai-preset-img relative shrink-0 overflow-hidden rounded-card ${form.imageUrl === src ? 'ring-4 ring-[#C48A1A]' : 'ring-1 ring-suvai-border'}`}>
+                <img src={src} alt="" loading="lazy" className="h-20 w-28 object-cover sm:h-24 sm:w-32" />
+                {form.imageUrl === src && (
+                  <span aria-hidden className="absolute bottom-1.5 right-1.5 rounded-full bg-[#C48A1A] px-2 py-0.5 text-[11px] font-extrabold text-[#2A1A00]">✓ Selected</span>
+                )}
+              </button>
+            ))}
+          </div>
+          <label className="mt-3 block">
+            <span className={labelCls}>Or paste your own image URL</span>
+            <input value={form.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })}
+              placeholder="/images/dishes/dosa.jpg or https://…" className={inputCls} />
+          </label>
+        </EditorSection>
+
+        {error && (
+          <p role="alert" className="rounded-card border border-[#E5B7AE] bg-[#FDF1EF] px-4 py-3 text-sm font-semibold text-[#9C2B1B]">
+            {error}
+          </p>
         )}
+      </div>
+
+      {/* Sticky save bar */}
+      <div className="suvai-dish-savebar sticky bottom-0 z-10 shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="hidden min-w-0 flex-1 sm:block">
+            <p className="truncate font-display font-extrabold">
+              {form.name.trim() || 'Your dish'}{price > 0 ? ` · ${money(price)}` : ''}
+            </p>
+            <p className="text-xs text-suvai-muted">
+              {form.available ? 'Goes live for customers on save' : 'Saved hidden from customers'}
+            </p>
+          </div>
+          <ActionButton tone="ghost" onClick={onClose}>Cancel</ActionButton>
+          <button type="button" disabled={busy} onClick={onSave}
+            className="suvai-dish-save flex-1 rounded-full px-6 py-3.5 font-display text-base font-extrabold text-white shadow-card transition active:scale-[0.98] disabled:opacity-50 sm:flex-none sm:px-8">
+            {busy ? 'Saving…' : editing ? 'Save changes' : '♨ Add dish to menu'}
+          </button>
+        </div>
       </div>
     </div>
   );
 }
 
-function ProfileForm({ restaurant, areas, user, busy, onSave }: {
-  restaurant: PartnerRestaurant; areas: AreaView[]; user: UserView | null;
-  busy: boolean; onSave: (payload: ReturnType<typeof restaurantPayload>) => Promise<boolean>;
+/* ================= Profile — always-visible edit options ================= */
+
+function ProfileTab({ restaurant, areas, user, restError, waking, busy, onSave, onRetry, onLogout, show, showError }: {
+  restaurant: PartnerRestaurant | null; areas: AreaView[]; user: UserView | null;
+  restError: string | null; waking: boolean; busy: boolean;
+  onSave: (payload: ReturnType<typeof restaurantPayload>) => Promise<boolean>;
+  onRetry: () => void; onLogout?: () => void;
+  show: (t: string) => void; showError: (t: string) => void;
 }) {
   const [form, setForm] = useState(() => ({
-    name: restaurant.name, areaId: String(restaurant.areaId), cuisines: restaurant.cuisines,
-    imageUrl: restaurant.imageUrl, deliveryTimeMin: String(restaurant.deliveryTimeMin),
-    deliveryTimeMax: String(restaurant.deliveryTimeMax), costForTwo: String(restaurant.costForTwo),
-    offerText: restaurant.offerText ?? '', offerPercent: String(restaurant.offerPercent),
-    pureVeg: restaurant.pureVeg, openNow: restaurant.openNow,
+    name: restaurant?.name ?? '', areaId: String(restaurant?.areaId ?? ''),
+    cuisines: restaurant?.cuisines ?? '', imageUrl: restaurant?.imageUrl ?? RESTAURANT_PRESETS[0],
+    deliveryTimeMin: String(restaurant?.deliveryTimeMin ?? ''),
+    deliveryTimeMax: String(restaurant?.deliveryTimeMax ?? ''),
+    costForTwo: String(restaurant?.costForTwo ?? ''),
+    offerText: restaurant?.offerText ?? '', offerPercent: String(restaurant?.offerPercent ?? 0),
+    pureVeg: restaurant?.pureVeg ?? false, openNow: restaurant?.openNow ?? false,
   }));
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const num = (v: string, fallback: number) => {
     const n = Number(v); return Number.isFinite(n) && v.trim() !== '' ? n : fallback;
   };
+  const pending = !restaurant;
+
   const save = async () => {
+    if (!restaurant) return;
     if (!form.name.trim() || !form.cuisines.trim()) {
       setError('Restaurant name and cuisines are required.');
       return;
@@ -851,98 +1026,288 @@ function ProfileForm({ restaurant, areas, user, busy, onSave }: {
       pureVeg: form.pureVeg, openNow: form.openNow,
     });
   };
+
   return (
     <div className="space-y-5">
-      <Section title="Restaurant profile">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block">
-            <span className={labelCls}>Restaurant name *</span>
-            <input value={form.name} onChange={(e) => set({ name: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block">
-            <span className={labelCls}>Area</span>
-            <select value={form.areaId} onChange={(e) => set({ areaId: e.target.value })} className={inputCls}>
-              {areas.length === 0 && <option value={form.areaId}>{restaurant.area}</option>}
-              {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-          </label>
-          <label className="block sm:col-span-2">
-            <span className={labelCls}>Cuisines *</span>
-            <input value={form.cuisines} onChange={(e) => set({ cuisines: e.target.value })}
-              placeholder="South Indian, Dosa, Filter Coffee" className={inputCls} />
-          </label>
-          <label className="block">
-            <span className={labelCls}>Delivery time min (mins)</span>
-            <input type="number" min="1" value={form.deliveryTimeMin}
-              onChange={(e) => set({ deliveryTimeMin: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block">
-            <span className={labelCls}>Delivery time max (mins)</span>
-            <input type="number" min="1" value={form.deliveryTimeMax}
-              onChange={(e) => set({ deliveryTimeMax: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block">
-            <span className={labelCls}>Cost for two (₹)</span>
-            <input type="number" min="0" value={form.costForTwo}
-              onChange={(e) => set({ costForTwo: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block">
-            <span className={labelCls}>Offer percent</span>
-            <input type="number" min="0" max="100" value={form.offerPercent}
-              onChange={(e) => set({ offerPercent: e.target.value })} className={inputCls} />
-          </label>
-          <label className="block sm:col-span-2">
-            <span className={labelCls}>Offer text</span>
-            <input value={form.offerText} onChange={(e) => set({ offerText: e.target.value })}
-              placeholder="40% OFF up to ₹80" className={inputCls} />
-          </label>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-2">
-            <span className="flex items-center gap-2">
-              <span className="text-sm font-semibold">Pure veg</span>
-              <Toggle checked={form.pureVeg} label="Pure veg" onChange={(v) => set({ pureVeg: v })} />
+      {/* Premium cover card */}
+      <section className="overflow-hidden rounded-card border border-suvai-gold/50 bg-suvai-surface shadow-card">
+        <div className="relative">
+          <img src={form.imageUrl || RESTAURANT_PRESETS[0]} alt=""
+            className="h-44 w-full object-cover sm:h-56" />
+          <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-[#082B18]/95 via-[#082B18]/35 to-transparent" />
+          <div aria-hidden className="suvai-kolam absolute inset-0 opacity-50" />
+          <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end gap-3 p-5 text-[#FFF3E2]">
+            <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#FFF3E2] font-display text-2xl font-extrabold text-[#124A2A] shadow-card ring-2 ring-[#C48A1A]">
+              {(restaurant?.name ?? user?.name ?? 'S').slice(0, 1)}
             </span>
-            <span className="flex items-center gap-2">
-              <span className="text-sm font-semibold">Open now (accepting orders)</span>
-              <Toggle checked={form.openNow} label="Open now" onChange={(v) => set({ openNow: v })} />
-            </span>
-          </div>
-          <div className="sm:col-span-2">
-            <span className={labelCls}>Cover photo — pick a preset or paste your own URL</span>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-              {RESTAURANT_PRESETS.map((src) => (
-                <button key={src} type="button" onClick={() => set({ imageUrl: src })}
-                  aria-pressed={form.imageUrl === src} aria-label={`Use cover ${src.split('/').pop()}`}
-                  className={`suvai-preset-img overflow-hidden rounded-card ${form.imageUrl === src ? 'ring-4 ring-[#C48A1A]' : 'ring-1 ring-suvai-border'}`}>
-                  <img src={src} alt="" loading="lazy" className="h-14 w-full object-cover" />
-                </button>
-              ))}
+            <div className="min-w-0 flex-1">
+              <p className="font-script text-xl text-[#EBCB8B]">your restaurant</p>
+              <h3 className="font-display text-2xl font-extrabold leading-tight sm:text-3xl">
+                {restaurant?.name ?? 'Loading your restaurant…'}
+              </h3>
+              <p className="text-sm text-[#FFF3E2]/85">
+                {restaurant
+                  ? `${restaurant.area} · ${restaurant.cuisines} · ★ ${restaurant.rating.toFixed(1)} (${restaurant.ratingCount.toLocaleString('en-IN')}) · ${restaurant.dishCount} dishes`
+                  : `Signed in as ${user?.name ?? 'restaurant partner'}${user?.username ? ` · @${user.username}` : ''}`}
+              </p>
             </div>
-            <input value={form.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })}
-              aria-label="Custom cover image URL" className={`${inputCls} mt-2`} />
-            {form.imageUrl && (
-              <img src={form.imageUrl} alt="Cover preview" className="mt-2 h-32 w-full rounded-card object-cover" />
+            {restaurant && (
+              <span className={`rounded-full px-3 py-1 text-xs font-extrabold ${restaurant.openNow ? 'bg-[#176B34] text-white' : 'bg-[#9C2B1B] text-white'}`}>
+                {restaurant.openNow ? '● Open now' : '● Closed'}
+              </span>
             )}
           </div>
         </div>
-        {error && (
-          <p role="alert" className="mt-3 rounded-card border border-[#E5B7AE] bg-[#FDF1EF] px-4 py-3 text-sm font-semibold text-[#9C2B1B]">
-            {error}
-          </p>
-        )}
-        <div className="mt-5">
-          <ActionButton busy={busy} onClick={() => void save()}>Save profile</ActionButton>
+        <div className="flex flex-wrap gap-2 p-4 sm:p-5">
+          <button type="button" disabled={pending}
+            onClick={() => document.getElementById('restaurant-edit-form')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className={`rounded-full px-5 py-2.5 font-display text-sm font-extrabold shadow-card transition active:scale-95 disabled:opacity-50 ${pending ? 'bg-suvai-cream text-suvai-muted' : 'bg-suvai-primary text-white'}`}>
+            ✎ Edit restaurant
+          </button>
+          <button type="button"
+            onClick={() => document.getElementById('partner-account-form')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="rounded-full border border-suvai-border bg-suvai-surface px-5 py-2.5 font-display text-sm font-extrabold transition active:scale-95">
+            Account &amp; password
+          </button>
+          {onLogout && (
+            <button type="button" onClick={onLogout}
+              className="ml-auto rounded-full border border-[#E5B7AE] bg-[#FDF1EF] px-5 py-2.5 font-display text-sm font-extrabold text-[#9C2B1B] transition active:scale-95">
+              Logout
+            </button>
+          )}
         </div>
-      </Section>
+        {pending && (
+          <div className="space-y-3 px-4 pb-4 sm:px-5 sm:pb-5">
+            {waking && <WakingBanner label="Waking up your restaurant profile…" />}
+            {restError && !waking && (
+              <EmptyState title="Restaurant profile could not be loaded" body={restError}
+                action={<ActionButton onClick={onRetry}>Retry loading profile</ActionButton>} />
+            )}
+            {!restError && !waking && <LoadingRows label="Loading restaurant profile" />}
+          </div>
+        )}
+      </section>
+
+      {/* Edit restaurant */}
+      <div id="restaurant-edit-form" className="scroll-mt-5">
+        <Section title="✎ Edit restaurant">
+          <fieldset disabled={pending} className={pending ? 'opacity-60' : ''}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className={labelCls}>Restaurant name *</span>
+                <input value={form.name} onChange={(e) => set({ name: e.target.value })}
+                  placeholder={pending ? 'Loading…' : ''} className={inputCls} />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Area</span>
+                <select value={form.areaId} onChange={(e) => set({ areaId: e.target.value })} className={inputCls}>
+                  {pending && <option value="">Loading…</option>}
+                  {areas.length === 0 && restaurant && <option value={form.areaId}>{restaurant.area}</option>}
+                  {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </label>
+              <label className="block sm:col-span-2">
+                <span className={labelCls}>Cuisines *</span>
+                <input value={form.cuisines} onChange={(e) => set({ cuisines: e.target.value })}
+                  placeholder="South Indian, Dosa, Filter Coffee" className={inputCls} />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Delivery time min (mins)</span>
+                <input type="number" min="1" value={form.deliveryTimeMin}
+                  onChange={(e) => set({ deliveryTimeMin: e.target.value })} className={inputCls} />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Delivery time max (mins)</span>
+                <input type="number" min="1" value={form.deliveryTimeMax}
+                  onChange={(e) => set({ deliveryTimeMax: e.target.value })} className={inputCls} />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Cost for two (₹)</span>
+                <input type="number" min="0" value={form.costForTwo}
+                  onChange={(e) => set({ costForTwo: e.target.value })} className={inputCls} />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Offer percent</span>
+                <input type="number" min="0" max="100" value={form.offerPercent}
+                  onChange={(e) => set({ offerPercent: e.target.value })} className={inputCls} />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className={labelCls}>Offer text</span>
+                <input value={form.offerText} onChange={(e) => set({ offerText: e.target.value })}
+                  placeholder="40% OFF up to ₹80" className={inputCls} />
+              </label>
+              <div className="grid gap-2 sm:col-span-2 sm:grid-cols-2">
+                {([['pureVeg', 'Pure veg', 'Only vegetarian dishes'],
+                  ['openNow', 'Open now', 'Accepting orders right now']] as const)
+                  .map(([key, label, hint]) => (
+                    <div key={key} className="flex items-center justify-between gap-3 rounded-card border border-suvai-border bg-suvai-cream/50 px-4 py-3">
+                      <span>
+                        <span className="block text-sm font-bold">{label}</span>
+                        <span className="block text-xs text-suvai-muted">{hint}</span>
+                      </span>
+                      <Toggle checked={form[key]} label={label} disabled={pending}
+                        onChange={(v) => set({ [key]: v })} />
+                    </div>
+                  ))}
+              </div>
+              <div className="sm:col-span-2">
+                <span className={labelCls}>Cover photo — pick a preset or paste your own URL</span>
+                <div className="suvai-preset-strip" role="group" aria-label="Cover photo presets">
+                  {RESTAURANT_PRESETS.map((src) => (
+                    <button key={src} type="button" onClick={() => set({ imageUrl: src })}
+                      aria-pressed={form.imageUrl === src}
+                      aria-label={`Use cover ${src.split('/').pop()}`}
+                      className={`suvai-preset-img relative shrink-0 overflow-hidden rounded-card ${form.imageUrl === src ? 'ring-4 ring-[#C48A1A]' : 'ring-1 ring-suvai-border'}`}>
+                      <img src={src} alt="" loading="lazy" className="h-20 w-32 object-cover" />
+                      {form.imageUrl === src && (
+                        <span aria-hidden className="absolute bottom-1.5 right-1.5 rounded-full bg-[#C48A1A] px-2 py-0.5 text-[11px] font-extrabold text-[#2A1A00]">✓</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+                <input value={form.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })}
+                  aria-label="Custom cover image URL" className={`${inputCls} mt-2`} />
+              </div>
+            </div>
+            {error && (
+              <p role="alert" className="mt-3 rounded-card border border-[#E5B7AE] bg-[#FDF1EF] px-4 py-3 text-sm font-semibold text-[#9C2B1B]">
+                {error}
+              </p>
+            )}
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button type="button" disabled={busy || pending} onClick={() => void save()}
+                className="suvai-dish-save rounded-full px-7 py-3 font-display text-sm font-extrabold text-white shadow-card transition active:scale-[0.98] disabled:opacity-50">
+                {busy ? 'Saving…' : pending ? 'Loading restaurant…' : 'Save restaurant profile'}
+              </button>
+              {pending && (
+                <span className="text-sm text-suvai-muted">
+                  Edit fields unlock as soon as your restaurant loads.
+                </span>
+              )}
+            </div>
+          </fieldset>
+        </Section>
+      </div>
+
+      <AccountForms user={user} restaurant={restaurant} onLogout={onLogout}
+        show={show} showError={showError} />
+    </div>
+  );
+}
+
+function AccountForms({ user, restaurant, onLogout, show, showError }: {
+  user: UserView | null; restaurant: PartnerRestaurant | null; onLogout?: () => void;
+  show: (t: string) => void; showError: (t: string) => void;
+}) {
+  const [name, setName] = useState(user?.name ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
+  const [mobile, setMobile] = useState(user?.mobile ?? '');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function saveAccount() {
+    if (!name.trim()) { setError('Your name is required.'); return; }
+    setBusy('account'); setError(null);
+    try {
+      const updated = await api.put<UserView>('/api/v1/auth/me', {
+        name: name.trim(), email: email.trim() || null, mobile: mobile.trim() || null,
+      });
+      if (user) updateStoredUser({ ...user, ...updated });
+      show('Account details saved.');
+    } catch (e) {
+      const msg = errText(e, 'Account details could not be saved. Please try again.');
+      setError(msg); showError(msg);
+    } finally { setBusy(null); }
+  }
+  async function changePassword() {
+    if (newPassword.length < 8) { setError('New password must be at least 8 characters.'); return; }
+    if (newPassword !== confirmPassword) { setError('New passwords do not match.'); return; }
+    setBusy('password'); setError(null);
+    try {
+      const tokens = await api.post<AuthTokens>('/api/v1/auth/change-password',
+        { currentPassword, newPassword });
+      saveSession(tokens);
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
+      show('Password changed. Other sessions have been signed out.');
+    } catch (e) {
+      const msg = errText(e, 'Password could not be changed. Please try again.');
+      setError(msg); showError(msg);
+    } finally { setBusy(null); }
+  }
+
+  return (
+    <div id="partner-account-form" className="scroll-mt-5">
       <Section title="Partner account">
-        <div className="grid gap-3 text-sm sm:grid-cols-2">
+        <div className="mb-4 grid gap-3 text-sm sm:grid-cols-3">
           <p><span className="text-suvai-muted">Signed in as</span><br />
             <b>{user?.name}</b>{user?.username ? ` · @${user.username}` : ''}</p>
           <p><span className="text-suvai-muted">Linked restaurant</span><br />
-            <b>{restaurant.name}</b> · #{restaurant.id} · {restaurant.area}</p>
-          <p><span className="text-suvai-muted">Rating</span><br />
-            <b>★ {restaurant.rating.toFixed(1)}</b> ({restaurant.ratingCount.toLocaleString('en-IN')} ratings)</p>
+            <b>{restaurant ? `${restaurant.name} · ${restaurant.area}` : 'Loading…'}</b></p>
           <p><span className="text-suvai-muted">Status</span><br />
-            <b>{restaurant.active ? 'Active' : 'Inactive'}</b> · {restaurant.openNow ? 'Open now' : 'Closed'} · {restaurant.dishCount} dishes</p>
+            <b>{restaurant
+              ? `${restaurant.active ? 'Active' : 'Inactive'} · ${restaurant.openNow ? 'Open now' : 'Closed'} · ${restaurant.dishCount} dishes`
+              : 'Loading…'}</b></p>
+        </div>
+        {error && (
+          <p role="alert" className="mb-4 rounded-card border border-[#E5B7AE] bg-[#FDF1EF] px-4 py-3 text-sm font-semibold text-[#9C2B1B]">
+            {error}
+          </p>
+        )}
+        <div className="grid gap-5 lg:grid-cols-2">
+          <form onSubmit={(e) => e.preventDefault()}
+            className="rounded-card border border-suvai-border bg-suvai-cream/60 p-4">
+            <h3 className="font-display text-base font-extrabold">✎ Edit account</h3>
+            <div className="mt-4 grid gap-3">
+              <label className="block"><span className={labelCls}>Your name</span>
+                <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} /></label>
+              <label className="block"><span className={labelCls}>Email</span>
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com" className={inputCls} /></label>
+              <label className="block"><span className={labelCls}>Mobile</span>
+                <input type="tel" value={mobile} onChange={(e) => setMobile(e.target.value)}
+                  placeholder="98XXXXXXXX" className={inputCls} /></label>
+            </div>
+            <div className="mt-4">
+              <ActionButton busy={busy === 'account'} onClick={() => { void saveAccount(); }}>
+                Save account
+              </ActionButton>
+            </div>
+          </form>
+          <form onSubmit={(e) => e.preventDefault()}
+            className="rounded-card border border-suvai-border bg-suvai-cream/60 p-4">
+            <h3 className="font-display text-base font-extrabold">Change password</h3>
+            <div className="mt-4 grid gap-3">
+              <label className="block"><span className={labelCls}>Current password</span>
+                <input type="password" value={currentPassword} autoComplete="current-password"
+                  onChange={(e) => setCurrentPassword(e.target.value)} className={inputCls} /></label>
+              <label className="block"><span className={labelCls}>New password</span>
+                <input type="password" value={newPassword} autoComplete="new-password"
+                  placeholder="At least 8 characters"
+                  onChange={(e) => setNewPassword(e.target.value)} className={inputCls} /></label>
+              <label className="block"><span className={labelCls}>Confirm new password</span>
+                <input type="password" value={confirmPassword} autoComplete="new-password"
+                  onChange={(e) => setConfirmPassword(e.target.value)} className={inputCls} /></label>
+            </div>
+            <div className="mt-4">
+              <ActionButton busy={busy === 'password'} onClick={() => { void changePassword(); }}>
+                Change password
+              </ActionButton>
+            </div>
+          </form>
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-3 rounded-card border border-suvai-border bg-suvai-cream/60 p-4">
+          <p className="min-w-0 flex-1 text-sm text-suvai-muted">
+            Restaurant accounts manage the kitchen only. To order food, log out and
+            sign in with a separate customer account.
+          </p>
+          {onLogout && (
+            <ActionButton tone="danger" onClick={onLogout}>Logout</ActionButton>
+          )}
         </div>
       </Section>
     </div>
