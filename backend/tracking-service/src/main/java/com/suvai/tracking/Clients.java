@@ -18,10 +18,15 @@ class OrderClient {
     record Item(Long dishId,String name,boolean veg,int unitPrice,int quantity,int lineTotal) {}
     @JsonIgnoreProperties(ignoreUnknown=true)
     record Event(String fromStatus,String toStatus,String note,Instant createdAt) {}
+    /** Admin-assigned delivery partner from order-service (null when unassigned). */
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    record DeliveryPartner(Long id,String name,String phone,String area,String vehicle,
+                           boolean online,double rating,int trips) {}
     @JsonIgnoreProperties(ignoreUnknown=true)
     record Order(Long id,String orderCode,Long userId,String status,String restaurantName,Long restaurantId,
                  List<Item> items,String address,String receiverName,int total,String paymentMethod,
-                 String paymentStatus,int tip,int etaMinutes,Instant createdAt,List<Event> events) {}
+                 String paymentStatus,int tip,int etaMinutes,Instant createdAt,List<Event> events,
+                 DeliveryPartner deliveryPartner) {}
     private final RestClient http;
     OrderClient(@Value("${suvai.order.base-url:http://localhost:8084}") String base){
         http=RestClient.builder().baseUrl(base).build(); }
