@@ -20,10 +20,14 @@ import java.util.UUID;
 public class AuthService {
 
     public record UserView(Long id, String name, String email, String mobile,
-                           String role, String referralCode, boolean verified) {
+                           String role, String referralCode, boolean verified,
+                           String username, boolean mustChangePassword,
+                           Long restaurantId, String riderId) {
         static UserView of(UserAccount u) {
             return new UserView(u.getId(), u.getName(), u.getEmail(), u.getMobile(),
-                    u.getRole().name(), u.getReferralCode(), u.isVerified());
+                    u.getRole().name(), u.getReferralCode(), u.isVerified(),
+                    u.getUsername(), u.isMustChangePassword(),
+                    u.getPartnerRestaurantId(), u.getRiderId());
         }
     }
 
@@ -121,6 +125,9 @@ public class AuthService {
         otps.save(challenge);
         UserAccount user = users.findByMobile(normalizedMobile)
                 .orElseThrow(() -> ApiException.notFound("Account for mobile", normalizedMobile));
+        if (!user.isEnabled()) {
+            throw ApiException.forbidden("This account has been disabled. Contact your administrator");
+        }
         if (!user.isVerified()) {
             user.setVerified(true);
             users.save(user);
@@ -136,6 +143,9 @@ public class AuthService {
         if (user.getPasswordHash() == null
                 || !passwordEncoder.matches(password, user.getPasswordHash())) {
             throw ApiException.unauthorized("Invalid mobile number or password");
+        }
+        if (!user.isEnabled()) {
+            throw ApiException.forbidden("This account has been disabled. Contact your administrator");
         }
         return startSession(user);
     }
@@ -154,6 +164,18 @@ public class AuthService {
         }
         UserAccount user = users.findById(stored.getUserId())
                 .orElseThrow(() -> ApiException.unauthorized("Account no longer exists"));
+        if (!user.isEnabled()) {
+            refreshTokens.revokeFamily(stored.getFamilyId());
+            throw ApiException.forbidden("This account has been disabled. Contact your administrator");
+        }
+        if (user.isMustChangePassword() && user.getTempPasswordExpiresAt() != null
+                && user.getTempPasswordExpiresAt().isBefore(Instant.now())) {
+            // An expired temporary password must not keep a session alive
+            // through refresh; the holder needs an admin reset + new login.
+            refreshTokens.revokeFamily(stored.getFamilyId());
+            throw ApiException.unauthorized(
+                    "Your temporary password has expired. Ask your administrator to reset it");
+        }
         String newRaw = Hashes.randomToken();
         stored.setRevoked(true);
         stored.setReplacedBy(Hashes.sha256(newRaw));
