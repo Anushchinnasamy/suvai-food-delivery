@@ -52,6 +52,24 @@ public class OrderService {
         List<TopRestaurant> topRestaurants,List<CityOrders> ordersByCity,
         List<PartnerWorkload> partnerWorkload,List<VegSplit> vegSplit) {}
     public record AdminStatusRequest(String toStatus) {}
+    /** Complete admin order detail: stored order + best-effort enrichment. */
+    public record CustomerDetail(Long userId,String accountName,String email,String mobile,
+                                 String receiverName,String receiverPhone) {}
+    public record AddressDetail(String label,String flat,String street,String landmark,
+                                String city,String pinCode,String fullAddress) {}
+    public record RestaurantDetail(Long id,String name,String area,String cuisines,
+                                   java.math.BigDecimal rating,Integer ratingCount,
+                                   String deliveryTime,Integer costForTwo,Boolean pureVeg,
+                                   Boolean openNow,String phone) {}
+    public record GroupMemberDetail(Long userId,String displayName,boolean host,
+                                    int itemCount,int subtotal,java.math.BigDecimal equalShare) {}
+    public record GroupDetail(String code,Long hostUserId,String hostName,String status,
+                              Instant createdAt,int memberCount,int itemCount,int subtotal,
+                              int deliveryFee,int grandTotal,Instant orderedAt,
+                              List<GroupMemberDetail> members) {}
+    public record AdminOrderDetail(OrderView order,CustomerDetail customer,
+                                   AddressDetail address,RestaurantDetail restaurant,
+                                   GroupDetail group,int codCollectAmount,Instant updatedAt) {}
     public record AssignPartnerRequest(Long deliveryPartnerId) {}
     public record PlaceOrderRequest(String addressLabel,String flat,String street,String landmark,String city,
         String pinCode,String receiverName,String receiverPhone,String instructions,Boolean contactless,
@@ -62,17 +80,21 @@ public class OrderService {
     private final OrderStatusEventRepository events; private final DeliveryPartnerRepository partners;
     private final CartClient cartClient; private final PaymentClient paymentClient; private final WalletClient walletClient;
     private final NotificationClient notificationClient; private final ProfileClient profileClient;
+    private final AuthClient authClient; private final CatalogClient catalogClient;
+    private final GroupClient groupClient;
     private final boolean progressionEnabled; private final long progressionSeconds;
     public OrderService(OrderRepository orders,CouponRepository coupons,OrderStatusEventRepository events,
         DeliveryPartnerRepository partners,
         CartClient cartClient,PaymentClient paymentClient,WalletClient walletClient,
         NotificationClient notificationClient,ProfileClient profileClient,
+        AuthClient authClient,CatalogClient catalogClient,GroupClient groupClient,
         @Value("${suvai.order.demo-progression-enabled:true}") boolean progressionEnabled,
         @Value("${suvai.order.progression-interval-seconds:25}") long progressionSeconds){
         this.orders=orders;this.coupons=coupons;this.events=events;this.partners=partners;
         this.cartClient=cartClient;
         this.paymentClient=paymentClient;this.walletClient=walletClient;
         this.notificationClient=notificationClient;this.profileClient=profileClient;
+        this.authClient=authClient;this.catalogClient=catalogClient;this.groupClient=groupClient;
         this.progressionEnabled=progressionEnabled;this.progressionSeconds=progressionSeconds;
     }
     // ---- coupons ----
@@ -370,6 +392,46 @@ public class OrderService {
         if(a.createdAt==null) return 1;
         if(b.createdAt==null) return -1;
         return b.createdAt.compareTo(a.createdAt);
+    }
+    /**
+     * Complete detail for one order (admin click-through). The stored
+     * order is authoritative; customer account, restaurant catalog data
+     * and group-order info are best-effort enrichment from auth/catalog/
+     * cart services and simply come back null/absent when unavailable
+     * (e.g. a deactivated restaurant no longer reads from catalog).
+     * Restaurants carry no phone number in the catalog schema.
+     */
+    @Transactional(readOnly=true)
+    public AdminOrderDetail adminOrderDetail(String orderCode){
+        Order o=requireOrder(orderCode);
+        var account=authClient.user(o.userId);
+        var customer=new CustomerDetail(o.userId,
+            account==null?null:account.name(),account==null?null:account.email(),
+            account==null?null:account.mobile(),o.receiverName,o.receiverPhone);
+        var address=new AddressDetail(o.addressLabel,o.flat,o.street,o.landmark,
+            o.city,o.pinCode,o.addressLine());
+        var cat=catalogClient.restaurant(o.restaurantId);
+        var restaurant=cat==null
+            ? new RestaurantDetail(o.restaurantId,o.restaurantName,null,null,null,null,
+                null,null,null,null,null)
+            : new RestaurantDetail(cat.id(),cat.name(),cat.area(),cat.cuisines(),cat.rating(),
+                cat.ratingCount(),cat.deliveryTime(),cat.costForTwo(),cat.pureVeg(),
+                cat.openNow(),null);
+        var g=groupClient.byOrderCode(o.orderCode);
+        GroupDetail group=null;
+        if(g!=null){
+            List<GroupMemberDetail> members=g.split()==null||g.split().members()==null
+                ? List.of()
+                : g.split().members().stream().map(m->new GroupMemberDetail(m.userId(),
+                    m.displayName(),m.host(),m.itemCount(),m.subtotal(),m.equalShare())).toList();
+            group=new GroupDetail(g.code(),g.hostUserId(),g.hostName(),g.status(),g.createdAt(),
+                g.memberCount(),g.itemCount(),g.subtotal(),g.deliveryFee(),g.grandTotal(),
+                g.orderedAt(),members);
+        }
+        int codCollect="COD".equals(o.paymentMethod)&&"COD_PENDING".equals(o.paymentStatus)
+            ? o.total : 0;
+        return new AdminOrderDetail(view(o,true),customer,address,restaurant,group,
+            codCollect,o.updatedAt);
     }
     /**
      * Headline revenue counts DELIVERED orders only (deliveredRevenueToday
