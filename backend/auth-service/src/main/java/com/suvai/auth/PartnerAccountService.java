@@ -274,7 +274,8 @@ public class PartnerAccountService {
     // Helpers
     // ------------------------------------------------------------------
 
-    private UserAccount requireAdmin(Long callerId) {
+    /** Package-private: shared with AdminUserService (same DB re-check). */
+    UserAccount requireAdmin(Long callerId) {
         UserAccount caller = users.findById(callerId)
                 .orElseThrow(() -> ApiException.unauthorized("Login required"));
         if (caller.getRole() != Role.ADMIN) {
@@ -316,11 +317,11 @@ public class PartnerAccountService {
                 && user.getTempPasswordExpiresAt().isBefore(Instant.now());
     }
 
-    private static Instant tempPasswordExpiry() {
+    static Instant tempPasswordExpiry() {
         return Instant.now().plus(TEMP_PASSWORD_TTL_HOURS, ChronoUnit.HOURS);
     }
 
-    private static String normalizeAndValidateUsername(String username) {
+    static String normalizeAndValidateUsername(String username) {
         String normalized = username == null ? "" : username.trim().toLowerCase(Locale.ROOT);
         if (!USERNAME_PATTERN.matcher(normalized).matches()) {
             throw ApiException.validation("Enter a valid username",
@@ -339,7 +340,7 @@ public class PartnerAccountService {
         return parsed;
     }
 
-    private static void validatePassword(String password, String field) {
+    static void validatePassword(String password, String field) {
         if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
             throw ApiException.validation("Password is too short",
                     Map.of(field, "Password must be at least " + MIN_PASSWORD_LENGTH + " characters"));
@@ -380,7 +381,7 @@ public class PartnerAccountService {
         return normalized;
     }
 
-    private String generateReferralCode(String name) {
+    String generateReferralCode(String name) {
         String base = name.replaceAll("[^A-Za-z]", "").toUpperCase(Locale.ROOT);
         if (base.length() > 6) {
             base = base.substring(0, 6);
