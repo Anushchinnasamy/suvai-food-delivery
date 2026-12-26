@@ -25,7 +25,8 @@ class OrderClient {
     @JsonIgnoreProperties(ignoreUnknown=true)
     record Order(Long id,String orderCode,Long userId,String status,String restaurantName,Long restaurantId,
                  List<Item> items,String address,String receiverName,int total,String paymentMethod,
-                 String paymentStatus,int tip,int etaMinutes,Instant createdAt,List<Event> events,
+                 String paymentStatus,int tip,int etaMinutes,Integer originalEtaMinutes,
+                 Instant scheduledAt,Instant createdAt,List<Event> events,
                  DeliveryPartner deliveryPartner) {}
     private final RestClient http;
     OrderClient(@Value("${suvai.order.base-url:http://localhost:8084}") String base){
