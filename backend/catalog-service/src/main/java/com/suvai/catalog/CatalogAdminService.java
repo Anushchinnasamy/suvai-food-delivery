@@ -18,11 +18,14 @@ import java.util.Map;
 /**
  * Catalog admin (restaurants, dishes, stats), persisted in PostgreSQL.
  *
- * <p>Access: every method role-checks the gateway-forwarded
+ * <p>Access: every public method role-checks the gateway-forwarded
  * {@code X-User-Role} header value passed in by the controller. The
  * gateway strips spoofed identity headers and sets this one from the
  * JWT, but the check is repeated here so the service never trusts the
- * route alone: missing role = 401, non-ADMIN role = 403.
+ * route alone: missing role = 401, non-ADMIN role = 403. The
+ * package-private {@code *Internal} methods skip that check and exist
+ * only so CatalogPartnerService can reuse this logic after enforcing
+ * RESTAURANT role and linked-restaurant ownership itself.
  *
  * <p>Write semantics: POST creates with defaults for omitted optional
  * fields; PUT merges (a null/omitted field keeps its current value,
@@ -163,9 +166,43 @@ public class CatalogAdminService {
     @Transactional
     public AdminRestaurant updateRestaurant(String role, Long id, RestaurantRequest req) {
         requireAdmin(role);
+        return updateRestaurantInternal(id, req, false);
+    }
+
+    /**
+     * One restaurant by id, including inactive ones. No role check:
+     * callers (admin endpoints above, CatalogPartnerService) enforce
+     * access and scope before delegating here.
+     */
+    @Transactional(readOnly = true)
+    AdminRestaurant getRestaurantInternal(Long id) {
+        Restaurant r = restaurants.findById(id)
+                .orElseThrow(() -> ApiException.notFound("Restaurant", id));
+        return toAdminRestaurant(r, dishes.countByRestaurantId(r.getId()));
+    }
+
+    /**
+     * Restaurant update without a role check (see
+     * {@link #getRestaurantInternal}). When
+     * {@code preserveRatingAndActive} is set (partner updates), any
+     * rating/ratingCount/active in the request is ignored and the
+     * stored values are kept, decided against the row loaded in this
+     * transaction rather than a client-round-tripped copy.
+     */
+    @Transactional
+    AdminRestaurant updateRestaurantInternal(Long id, RestaurantRequest req,
+                                             boolean preserveRatingAndActive) {
         Restaurant existing = restaurants.findById(id)
                 .orElseThrow(() -> ApiException.notFound("Restaurant", id));
-        return saveRestaurant(existing, req);
+        RestaurantRequest effective = req;
+        if (preserveRatingAndActive && req != null) {
+            effective = new RestaurantRequest(req.areaId(), req.area(), req.name(),
+                    req.cuisines(), existing.getRating(), existing.getRatingCount(),
+                    req.deliveryTimeMin(), req.deliveryTimeMax(), req.costForTwo(),
+                    req.offerText(), req.offerPercent(), req.pureVeg(), req.openNow(),
+                    existing.isActive(), req.distanceKm(), req.imageUrl());
+        }
+        return saveRestaurant(existing, effective);
     }
 
     /** Soft-deactivate: hidden publicly and closed; idempotent. */
@@ -347,6 +384,13 @@ public class CatalogAdminService {
     public List<AdminDish> listDishes(String role, String search, Long restaurantId,
                                       String category) {
         requireAdmin(role);
+        return listDishesInternal(search, restaurantId, category);
+    }
+
+    /** Dish list without a role check; callers enforce access and scope. */
+    @Transactional(readOnly = true)
+    List<AdminDish> listDishesInternal(String search, Long restaurantId,
+                                       String category) {
         String q = lowerOrNull(search);
         String categoryFilter = category == null || category.isBlank()
                 ? null : category.trim();
@@ -371,14 +415,32 @@ public class CatalogAdminService {
     @Transactional
     public AdminDish createDish(String role, DishRequest req) {
         requireAdmin(role);
+        return createDishInternal(req);
+    }
+
+    /** Dish create without a role check; callers enforce access and scope. */
+    @Transactional
+    AdminDish createDishInternal(DishRequest req) {
         return saveDish(null, req);
     }
 
     @Transactional
     public AdminDish updateDish(String role, Long id, DishRequest req) {
         requireAdmin(role);
+        return updateDishInternal(id, req, null);
+    }
+
+    /**
+     * Dish update without a role check. When {@code ownedRestaurantId}
+     * is non-null (partner updates), the stored dish must belong to
+     * that restaurant or the update is rejected with 403 before any
+     * field is applied; null means the admin any-restaurant path.
+     */
+    @Transactional
+    AdminDish updateDishInternal(Long id, DishRequest req, Long ownedRestaurantId) {
         Dish existing = dishes.findById(id)
                 .orElseThrow(() -> ApiException.notFound("Dish", id));
+        requireOwned(existing, ownedRestaurantId);
         return saveDish(existing, req);
     }
 
@@ -386,12 +448,27 @@ public class CatalogAdminService {
     @Transactional
     public AdminDish deactivateDish(String role, Long id) {
         requireAdmin(role);
+        return deactivateDishInternal(id, null);
+    }
+
+    /** Soft-deactivate without a role check; ownership as in updateDishInternal. */
+    @Transactional
+    AdminDish deactivateDishInternal(Long id, Long ownedRestaurantId) {
         Dish d = dishes.findById(id)
                 .orElseThrow(() -> ApiException.notFound("Dish", id));
+        requireOwned(d, ownedRestaurantId);
         d.setAvailable(false);
         Dish saved = dishes.saveAndFlush(d);
         catalog.clearCache();
         return toAdminDish(saved);
+    }
+
+    private static void requireOwned(Dish dish, Long ownedRestaurantId) {
+        if (ownedRestaurantId != null
+                && !ownedRestaurantId.equals(dish.getRestaurant().getId())) {
+            throw ApiException.forbidden(
+                    "This dish does not belong to your restaurant");
+        }
     }
 
     private AdminDish saveDish(Dish existing, DishRequest req) {
