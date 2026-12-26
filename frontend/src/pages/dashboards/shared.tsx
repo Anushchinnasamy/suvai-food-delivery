@@ -277,6 +277,7 @@ const STATUS_STYLES: Record<string, string> = {
   PLACED: 'bg-[#FFF3E2] text-[#8A5A00]',
   ACCEPTED: 'bg-[#E4F2E4] text-[#176B34]',
   PREPARING: 'bg-[#FDEBD7] text-[#B5441A]',
+  WAITING_PARTNER_ASSIGNMENT: 'bg-[#F6E3E0] text-[#9C2B1B] ring-1 ring-[#9C2B1B]/40',
   PARTNER_ASSIGNED: 'bg-[#E7EEFB] text-[#274B8F]',
   PICKED_UP: 'bg-[#E7EEFB] text-[#274B8F]',
   ON_THE_WAY: 'bg-[#E7EEFB] text-[#274B8F]',
