@@ -5,6 +5,7 @@ interface CartRepository extends JpaRepository<Cart,Long> { Optional<Cart> findB
 interface CartItemRepository extends JpaRepository<CartItem,Long> {}
 interface GroupOrderRepository extends JpaRepository<GroupOrder,Long> {
     Optional<GroupOrder> findByCodeIgnoreCase(String code);
+    Optional<GroupOrder> findByOrderCode(String orderCode);
     boolean existsByCodeIgnoreCase(String code);
 }
 interface GroupMemberRepository extends JpaRepository<GroupMember,Long> {}
