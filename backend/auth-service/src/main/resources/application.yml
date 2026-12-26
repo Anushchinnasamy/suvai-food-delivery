@@ -20,6 +20,13 @@ suvai:
       secret: ${JWT_SECRET:suvai-dev-only-secret-change-me-32chars!}
       access-token-minutes: 15
       refresh-token-days: 30
+    # First-admin bootstrap: when both env vars are set and no ADMIN
+    # exists yet, one is created with this temporary password (must be
+    # changed on first login, expires in 48h). Empty by default; there
+    # is no hardcoded admin password.
+    admin-bootstrap:
+      username: ${ADMIN_USERNAME:}
+      temp-password: ${ADMIN_TEMP_PASSWORD:}
     otp:
       expiry-minutes: 5
       max-attempts: 5
