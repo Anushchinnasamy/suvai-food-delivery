@@ -230,9 +230,16 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
         </ActionButton>
       );
       case 'WAITING_PARTNER_ASSIGNMENT':
-        return <span className="font-semibold text-[#9C2B1B]">Plated — waiting for a delivery partner</span>;
+        return order.deliveryPartner
+          ? <span className="font-semibold text-[#274B8F]">Partner assigned: {order.deliveryPartner.name} — ready for pickup</span>
+          : <span className="font-semibold text-[#9C2B1B]">Plated — waiting for partner assignment</span>;
       case 'PARTNER_ASSIGNED':
-        return <span className="font-semibold text-[#274B8F]">Partner assigned{order.deliveryPartner ? `: ${order.deliveryPartner.name}` : ''}</span>;
+        return <span className="font-semibold text-[#274B8F]">Partner assigned{order.deliveryPartner ? `: ${order.deliveryPartner.name}` : ''} — hand over the order on arrival</span>;
+      case 'PICKED_UP':
+      case 'ON_THE_WAY':
+        return <span className="font-semibold text-[#176B34]">Out for delivery{order.deliveryPartner ? ` with ${order.deliveryPartner.name}` : ''}</span>;
+      case 'NEARBY':
+        return <span className="font-semibold text-[#7A4E9E]">Partner nearby — delivery completes when the partner confirms with the customer OTP</span>;
       default: return undefined;
     }
   };
@@ -451,7 +458,7 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
               <div className="grid gap-3 lg:grid-cols-2">
                 {kitchenQueue.slice(0, 6).map((order) => (
                   <div key={order.orderCode} className="suvai-kitchen-card rounded-card">
-                    <OrderCard order={order} actions={orderActions(order)}
+                    <OrderCard order={order} actions={orderActions(order)} showPartner
                       onOpen={() => void openDetail(order)}
                       footer={order.instructions
                         ? <p className="mt-3 text-sm text-suvai-muted">Kitchen note: {order.instructions}</p>
@@ -583,7 +590,7 @@ export function RestaurantDashboard({ user, onBack, onSwitch, onLogin, onLogout 
                 .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
                 .map((order) => (
                   <div key={order.orderCode} className="suvai-kitchen-card rounded-card">
-                    <OrderCard order={order} actions={orderActions(order)}
+                    <OrderCard order={order} actions={orderActions(order)} showPartner
                       onOpen={() => void openDetail(order)}
                       footer={(
                         <div className="mt-3 space-y-1 text-sm text-suvai-muted">
