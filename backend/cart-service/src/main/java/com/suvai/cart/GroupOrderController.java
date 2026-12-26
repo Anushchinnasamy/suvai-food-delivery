@@ -22,6 +22,12 @@ public class GroupOrderController {
         @RequestBody GroupOrderService.JoinGroupRequest req,
         @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
         return ApiResponse.ok(service.join(user(u),req),cid(c)); }
+    /** Service-to-service read for order-service admin order detail. */
+    @GetMapping("/internal/by-order/{orderCode}")
+    public ApiResponse<GroupOrderService.GroupView> internalByOrder(
+        @PathVariable String orderCode,
+        @RequestHeader(value=CorrelationIds.HEADER,required=false) String c){
+        return ApiResponse.ok(service.internalByOrderCode(orderCode),cid(c)); }
     @GetMapping("/{code}") public ApiResponse<GroupOrderService.GroupView> get(
         @RequestHeader(value=CorrelationIds.USER_ID_HEADER,required=false) String u,
         @PathVariable String code,
