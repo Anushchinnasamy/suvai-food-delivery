@@ -29,7 +29,8 @@ must be provisioned by updating the role in the auth database.
 | Delivery | `GET /api/v1/orders`, `POST /api/v1/orders/{code}/advance`, `GET /api/v1/tracking/orders/{code}` (delivery OTP check) |
 
 Order status changes go through the existing state machine
-(`PLACED → ACCEPTED → PREPARING → PARTNER_ASSIGNED → PICKED_UP →
+(`PLACED → ACCEPTED → PREPARING → WAITING_PARTNER_ASSIGNMENT →
+PARTNER_ASSIGNED → PICKED_UP →
 ON_THE_WAY → NEARBY → DELIVERED`, cancel from `PLACED`/`ACCEPTED`),
 which the order service enforces server-side.
 
