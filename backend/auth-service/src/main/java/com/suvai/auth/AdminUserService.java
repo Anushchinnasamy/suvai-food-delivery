@@ -50,12 +50,17 @@ public class AdminUserService {
                             String role, String username, Long restaurantId,
                             String riderId, boolean enabled, boolean verified,
                             boolean mustChangePassword, Instant createdAt,
-                            Instant lastLoginAt) {
+                            Instant lastLoginAt, boolean deliveryProfileCreated) {
         static AdminUser of(UserAccount u) {
+            return of(u, false);
+        }
+
+        static AdminUser of(UserAccount u, boolean deliveryProfileCreated) {
             return new AdminUser(u.getId(), u.getName(), u.getEmail(), u.getMobile(),
                     u.getRole().name(), u.getUsername(), u.getPartnerRestaurantId(),
                     u.getRiderId(), u.isEnabled(), u.isVerified(),
-                    u.isMustChangePassword(), u.getCreatedAt(), u.getLastLoginAt());
+                    u.isMustChangePassword(), u.getCreatedAt(), u.getLastLoginAt(),
+                    deliveryProfileCreated);
         }
     }
 
@@ -108,7 +113,8 @@ public class AdminUserService {
      * irrelevant for customers and are cleared. RESTAURANT / DELIVERY /
      * ADMIN require a unique username and a temporary password (forced
      * change, 48-hour expiry); RESTAURANT also requires restaurantId,
-     * DELIVERY also requires riderId, and links that do not apply to the
+     * DELIVERY auto-creates a rider profile when no riderId is selected,
+     * and links that do not apply to the
      * role are cleared. Email/mobile are optional for partner roles but
      * must be valid and unique when supplied.
      */
@@ -116,6 +122,17 @@ public class AdminUserService {
     public AdminUser createUser(Long callerId, String name, String email, String mobile,
                                 String role, String username, String temporaryPassword,
                                 Long restaurantId, String riderId) {
+        return createUser(callerId, name, email, mobile, role, username,
+                temporaryPassword, restaurantId, riderId, null, null, null);
+    }
+
+    /** As above, with optional auto-created delivery profile fields. */
+    @Transactional
+    public AdminUser createUser(Long callerId, String name, String email, String mobile,
+                                String role, String username, String temporaryPassword,
+                                Long restaurantId, String riderId,
+                                String deliveryPhone, String deliveryArea,
+                                String deliveryVehicle) {
         partners.requireAdmin(callerId);
         String trimmedName = validateName(name);
         Role newRole = parseRole(role);
@@ -147,8 +164,11 @@ public class AdminUserService {
                 linkedRestaurantId, linkedRiderId,
                 partners.generateReferralCode(trimmedName),
                 PartnerAccountService.tempPasswordExpiry());
-        users.save(user);
-        return AdminUser.of(user);
+        users.saveAndFlush(user);
+        boolean profileCreated = newRole == Role.DELIVERY
+                && partners.ensureDeliveryLink(user, deliveryPhone, deliveryArea,
+                        deliveryVehicle);
+        return AdminUser.of(user, profileCreated);
     }
 
     // ------------------------------------------------------------------
@@ -161,7 +181,8 @@ public class AdminUserService {
      * role rules below apply). After resolving the new state:
      * CUSTOMER requires email + mobile and has username/links cleared;
      * partner roles require a username, RESTAURANT a restaurantId and
-     * DELIVERY a riderId, with inapplicable links cleared. Email, mobile
+     * DELIVERY an existing or auto-created rider profile, with
+     * inapplicable links cleared. Email, mobile
      * and username must stay unique excluding the edited user.
      *
      * The caller cannot disable or demote themselves, and the last
@@ -177,6 +198,17 @@ public class AdminUserService {
     public AdminUser updateUser(Long callerId, Long userId, String name, String email,
                                 String mobile, String role, String username,
                                 Long restaurantId, String riderId, Boolean enabled) {
+        return updateUser(callerId, userId, name, email, mobile, role, username,
+                restaurantId, riderId, enabled, null, null, null);
+    }
+
+    /** As above; landing on DELIVERY with no rider link auto-creates one. */
+    @Transactional
+    public AdminUser updateUser(Long callerId, Long userId, String name, String email,
+                                String mobile, String role, String username,
+                                Long restaurantId, String riderId, Boolean enabled,
+                                String deliveryPhone, String deliveryArea,
+                                String deliveryVehicle) {
         partners.requireAdmin(callerId);
         UserAccount user = requireUser(userId);
         Role newRole = role == null ? user.getRole() : parseRole(role);
@@ -214,6 +246,9 @@ public class AdminUserService {
                 riderId == null ? user.getRiderId() : riderId);
 
         boolean roleChanged = newRole != user.getRole();
+        boolean riderLinkChanged = newRiderId == null
+                ? user.getRiderId() != null && !user.getRiderId().isBlank()
+                : !newRiderId.equals(user.getRiderId());
         boolean disabling = user.isEnabled() && !newEnabled;
 
         user.setName(newName);
@@ -237,11 +272,16 @@ public class AdminUserService {
         if (roleChanged || disabling) {
             user.incrementTokenVersion();
         }
-        users.save(user);
+        users.saveAndFlush(user);
+        boolean profileCreated = newRole == Role.DELIVERY
+                && (roleChanged || riderLinkChanged
+                        || user.getRiderId() == null || user.getRiderId().isBlank())
+                && partners.ensureDeliveryLink(user, deliveryPhone, deliveryArea,
+                        deliveryVehicle);
         if (roleChanged || disabling) {
             refreshTokens.revokeAllForUser(user.getId());
         }
-        return AdminUser.of(user);
+        return AdminUser.of(user, profileCreated);
     }
 
     /**
@@ -378,13 +418,16 @@ public class AdminUserService {
         return restaurantId;
     }
 
-    /** Rider link: required for DELIVERY, cleared for every other role. */
+    /**
+     * Rider link: optional for DELIVERY (blank auto-creates a profile in
+     * order-service), cleared for every other role.
+     */
     private static String requireRiderLink(Role role, String riderId) {
-        if (role != Role.DELIVERY) {
+        if (role != Role.DELIVERY || riderId == null || riderId.isBlank()) {
             return null;
         }
-        if (riderId == null || riderId.isBlank() || riderId.trim().length() > 64) {
-            throw ApiException.validation("Rider is required for delivery accounts",
+        if (riderId.trim().length() > 64) {
+            throw ApiException.validation("Rider id is too long",
                     Map.of("riderId", "Enter the rider id this account belongs to"));
         }
         return riderId.trim();
