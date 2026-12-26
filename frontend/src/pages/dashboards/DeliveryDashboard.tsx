@@ -20,13 +20,13 @@ import {
 
 const ONLINE_KEY = 'suvai.riderOnline';
 
-const PICKUP_STATUSES = ['ACCEPTED', 'PREPARING', 'PARTNER_ASSIGNED'];
+const PICKUP_STATUSES = ['ACCEPTED', 'PREPARING', 'WAITING_PARTNER_ASSIGNMENT', 'PARTNER_ASSIGNED'];
 const ON_DELIVERY_STATUSES = ['PICKED_UP', 'ON_THE_WAY', 'NEARBY'];
 
 /** The single legal next step for each pre-delivery status. */
 const NEXT_STEP: Record<string, { to: string; label: string; done: string }> = {
   ACCEPTED: { to: 'PREPARING', label: 'Kitchen preparing', done: 'marked as being prepared by the kitchen' },
-  PREPARING: { to: 'PARTNER_ASSIGNED', label: 'Accept delivery', done: 'assigned to you for pickup' },
+  PREPARING: { to: 'WAITING_PARTNER_ASSIGNMENT', label: 'Food ready', done: 'ready — waiting for partner assignment' },
   PARTNER_ASSIGNED: { to: 'PICKED_UP', label: 'Picked up', done: 'marked as picked up' },
   PICKED_UP: { to: 'ON_THE_WAY', label: 'Start delivery', done: 'marked as on the way' },
   ON_THE_WAY: { to: 'NEARBY', label: 'I have arrived nearby', done: 'marked as nearby' },
