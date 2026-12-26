@@ -200,10 +200,13 @@ public class AuthService {
 
     /** Internal identity view for profile-service (includes who referred this user). */
     public record InternalUserView(Long id, String name, String email, String mobile,
-                                   String referralCode, String referredBy) {
+                                   String referralCode, String referredBy,
+                                   String role, Long restaurantId, String riderId) {
         static InternalUserView of(UserAccount u) {
             return new InternalUserView(u.getId(), u.getName(), u.getEmail(), u.getMobile(),
-                    u.getReferralCode(), u.getReferredBy());
+                    u.getReferralCode(), u.getReferredBy(),
+                    u.getRole() == null ? null : u.getRole().name(),
+                    u.getPartnerRestaurantId(), u.getRiderId());
         }
     }
 
