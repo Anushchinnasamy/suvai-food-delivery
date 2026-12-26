@@ -10,7 +10,9 @@ every read/SSE tick, mirroring status + `order_status_events` into the
 not committed yet when it is placed) and needs no Kafka/Redis locally.
 Live updates use SSE (`GET /orders/{code}/stream`, view every 5s until
 terminal/~3 min) instead of WebSocket: one-way stream, plain HTTP through
-the gateway. Partner assignment is simulated deterministically at
+the gateway. An admin-assigned partner from order-service is mirrored on every sync
+(shown even before PARTNER_ASSIGNED, cleared on unassign before pickup);
+with no assigned partner, assignment is simulated deterministically at
 PARTNER_ASSIGNED; ETA/distance derive from status + time in step; a
 4-digit delivery OTP is generated per order and shown to the customer.
 
