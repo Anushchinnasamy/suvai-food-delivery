@@ -1,7 +1,9 @@
 package com.suvai.auth;
 
+import com.suvai.common.security.Role;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<UserAccount, Long> {
@@ -11,4 +13,10 @@ public interface UserRepository extends JpaRepository<UserAccount, Long> {
     boolean existsByEmailIgnoreCase(String email);
     boolean existsByReferralCode(String referralCode);
     Optional<UserAccount> findByReferralCode(String referralCode);
+
+    // Partner accounts (username login, admin partner management).
+    Optional<UserAccount> findByUsernameIgnoreCase(String username);
+    boolean existsByUsernameIgnoreCase(String username);
+    List<UserAccount> findByRoleNotOrderByCreatedAtDesc(Role role);
+    boolean existsByRole(Role role);
 }
