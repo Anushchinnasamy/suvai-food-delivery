@@ -16,6 +16,23 @@ class Coupon {
     Coupon(String code,String desc,String type,int value,int min,int max){
         this.code=code;this.description=desc;this.discountType=type;this.discountValue=value;this.minOrder=min;this.maxDiscount=max;}
 }
+/** Admin-managed delivery partner; DELETE deactivates instead of removing. */
+@Entity @Table(name="delivery_partners")
+class DeliveryPartner {
+    @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
+    @Column(nullable=false,length=120) String name;
+    @Column(nullable=false,length=20) String phone;
+    @Column(nullable=false,length=120) String area;
+    @Column(length=120) String vehicle;
+    @Column(nullable=false) boolean online;
+    @Column(nullable=false) boolean active=true;
+    @Column(name="linked_user_id") Long linkedUserId;
+    @Column(nullable=false) double rating;
+    @Column(nullable=false) int trips;
+    @Column(name="created_at",nullable=false) Instant createdAt=Instant.now();
+    @Column(name="updated_at",nullable=false) Instant updatedAt=Instant.now();
+    protected DeliveryPartner(){}
+}
 @Entity @Table(name="orders")
 class Order {
     @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
@@ -48,6 +65,9 @@ class Order {
     @Column(nullable=false) int tip;
     @Column(nullable=false) int total;
     @Column(name="eta_minutes",nullable=false) int etaMinutes=35;
+    @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="assigned_partner_id")
+    DeliveryPartner assignedPartner;
+    @Column(name="assigned_at") Instant assignedAt;
     @Column(name="created_at",nullable=false) Instant createdAt=Instant.now();
     @Column(name="updated_at",nullable=false) Instant updatedAt=Instant.now();
     @OneToMany(mappedBy="order",cascade=CascadeType.ALL,orphanRemoval=true) List<OrderItem> items=new ArrayList<>();
