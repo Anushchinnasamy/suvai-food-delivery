@@ -8,6 +8,8 @@ public final class CorrelationIds {
     public static final String HEADER = "X-Correlation-Id";
     public static final String USER_ID_HEADER = "X-User-Id";
     public static final String USER_ROLE_HEADER = "X-User-Role";
+    /** JWT "tv" claim forwarded by the gateway when the token carries one. */
+    public static final String TOKEN_VERSION_HEADER = "X-Token-Version";
 
     private CorrelationIds() {
     }
