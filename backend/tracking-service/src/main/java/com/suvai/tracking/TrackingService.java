@@ -12,7 +12,10 @@ import java.util.*;
  * order_status_events timeline. No Kafka/Redis/WebSocket needed locally;
  * SSE (server -> client only) is enough for status/ETA updates and works
  * through the gateway with a plain Authorization header via fetch streaming.
- * Partner assignment is simulated deterministically at PARTNER_ASSIGNED.
+ * An admin-assigned partner from order-service is mirrored on every sync
+ * (shown even before PARTNER_ASSIGNED); with no assigned partner the
+ * partner fields clear before PARTNER_ASSIGNED and a deterministic
+ * simulated partner is the fallback from PARTNER_ASSIGNED onwards.
  */
 @Service
 public class TrackingService {
@@ -98,11 +101,23 @@ public class TrackingService {
             n.status=o.status(); return records.save(n); });
         r.userId=userId; r.restaurantId=o.restaurantId(); r.restaurantName=o.restaurantName();
         r.status=o.status(); r.orderCreatedAt=o.createdAt(); r.updatedAt=Instant.now();
-        if(FLOW.indexOf(o.status())>=FLOW.indexOf("PARTNER_ASSIGNED")&&r.partnerName==null){
+        int step=FLOW.indexOf(o.status());
+        if(o.deliveryPartner()!=null){
+            // Real assigned partner wins on every sync (assign/reassign and
+            // partner edits show up immediately, even before PARTNER_ASSIGNED).
+            var p=o.deliveryPartner();
+            r.partnerName=p.name(); r.partnerRating=p.rating(); r.partnerTrips=p.trips();
+            r.partnerVehicle=p.vehicle(); r.partnerPhone=p.phone();
+        }else if(step>=0&&step<FLOW.indexOf("PARTNER_ASSIGNED")){
+            // Unassigned (or just unassigned) before pickup: no partner yet.
+            r.partnerName=null; r.partnerRating=null; r.partnerTrips=null;
+            r.partnerVehicle=null; r.partnerPhone=null;
+        }else if(step>=FLOW.indexOf("PARTNER_ASSIGNED")&&r.partnerName==null){
             Partner p=partnerFor(orderCode);
             r.partnerName=p.name(); r.partnerRating=p.rating(); r.partnerTrips=p.trips();
             r.partnerVehicle=p.vehicle(); r.partnerPhone=p.phone();
         }
+        // CANCELLED with no assigned partner keeps the last shown partner.
         records.save(r);
         syncEvents(orderCode,o.events());
         return view(r,o,events.findByOrderCodeOrderByCreatedAtAsc(orderCode),Instant.now());
