@@ -52,6 +52,12 @@ class AdminUserServiceTest {
             savedUser.set(inv.getArgument(0));
             return inv.getArgument(0);
         });
+        lenient().when(users.saveAndFlush(any())).thenAnswer(inv -> {
+            UserAccount u = inv.getArgument(0);
+            if (u.getId() == null) setId(u, 77L);
+            savedUser.set(u);
+            return u;
+        });
     }
 
     private UserAccount partnerUser(Long id, String username, Role role, String rawPassword,
@@ -237,9 +243,12 @@ class AdminUserServiceTest {
         assertThrows(ApiException.class, () -> adminUsers.createUser(1L,
                 "Kitchen", null, null, "RESTAURANT", "kitchen.one", "temp-pass-123",
                 null, null));
-        assertThrows(ApiException.class, () -> adminUsers.createUser(1L,
-                "Rider", null, null, "DELIVERY", "rider.one", "temp-pass-123",
-                null, " "));
+        // DELIVERY with no selected rider auto-creates + links a profile.
+        var autoRider = adminUsers.createUser(1L,
+                "Rider", null, "9876543210", "DELIVERY", "rider.auto", "temp-pass-123",
+                null, " ", null, "Velachery", "Honda Activa");
+        assertTrue(autoRider.deliveryProfileCreated());
+        assertEquals("9077", autoRider.riderId());
 
         UserAccount other = partnerUser(8L, "kitchen.one", Role.RESTAURANT,
                 "temp-pass-123", 42L, null);
