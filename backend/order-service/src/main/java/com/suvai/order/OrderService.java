@@ -77,6 +77,11 @@ public class OrderService {
      *  and the account link are never editable through this request. */
     public record DeliveryProfileRequest(String name,String phone,String area,String vehicle) {}
     public record OnlineRequest(Boolean online) {}
+    /** Internal ensure-profile request from auth-service (admin creation). */
+    public record EnsureDeliveryProfileRequest(Long userId,String name,String phone,
+        String area,String vehicle,String riderId) {}
+    public record EnsuredDeliveryProfile(Long id,String name,String phone,String area,
+        String vehicle,boolean created) {}
     public record DeliverRequest(String otp) {}
     public record PlaceOrderRequest(String addressLabel,String flat,String street,String landmark,String city,
         String pinCode,String receiverName,String receiverPhone,String instructions,Boolean contactless,
@@ -692,6 +697,68 @@ public class OrderService {
         }
         return view(o,true);
     }
+    /**
+     * Internal (service-key checked in the controller): ensure the rider
+     * profile for a DELIVERY account exists and is linked. With a
+     * selected riderId the existing profile is validated and linked;
+     * without one a profile is auto-created from the account name and
+     * the optional phone/area/vehicle (defaults: account mobile or
+     * "Not provided", Chennai, Bike). Idempotent per linkedUserId; the
+     * unique partial index on linked_user_id makes concurrent ensures
+     * converge on one row.
+     */
+    @Transactional
+    public EnsuredDeliveryProfile ensureDeliveryProfile(EnsureDeliveryProfileRequest req){
+        if(req==null||req.userId()==null||req.userId()<=0)
+            throw ApiException.validation("userId is required",Map.of("userId","required"));
+        var existing=partners.findFirstByLinkedUserIdOrderByIdAsc(req.userId());
+        if(existing.isPresent()){
+            DeliveryPartner p=existing.get();
+            return new EnsuredDeliveryProfile(p.id,p.name,p.phone,p.area,p.vehicle,false);
+        }
+        if(!isBlank(req.riderId())){
+            long riderRowId;
+            try{ riderRowId=Long.parseLong(req.riderId().trim()); }
+            catch(NumberFormatException e){
+                throw ApiException.validation("riderId must be a delivery profile id",
+                    Map.of("riderId","Select a delivery partner or auto-create")); }
+            DeliveryPartner p=requirePartner(riderRowId);
+            if(p.linkedUserId!=null&&!p.linkedUserId.equals(req.userId()))
+                throw ApiException.conflict(
+                    "This delivery profile is linked to another account");
+            p.linkedUserId=req.userId(); p.updatedAt=Instant.now();
+            partners.save(p);
+            return new EnsuredDeliveryProfile(p.id,p.name,p.phone,p.area,p.vehicle,false);
+        }
+        DeliveryPartner p=newDeliveryProfile(req.userId(),req.name(),req.phone(),
+            req.area(),req.vehicle());
+        boolean created=true;
+        try{ partners.saveAndFlush(p); }
+        catch(org.springframework.dao.DataIntegrityViolationException race){
+            // Concurrent ensure won the unique linked_user_id index.
+            p=partners.findFirstByLinkedUserIdOrderByIdAsc(req.userId())
+                .orElseThrow(()->new ApiException(ErrorCode.SERVICE_UNAVAILABLE,
+                    "Delivery profile could not be created right now; please retry"));
+            created=false;
+        }
+        return new EnsuredDeliveryProfile(p.id,p.name,p.phone,p.area,p.vehicle,created);
+    }
+    private static DeliveryPartner newDeliveryProfile(Long userId,String name,
+            String phone,String area,String vehicle){
+        DeliveryPartner p=new DeliveryPartner();
+        p.name=isBlank(name)?"Delivery partner":name.trim();
+        if(p.name.length()>120) p.name=p.name.substring(0,120);
+        p.phone=isBlank(phone)?"Not provided":phone.trim();
+        if(p.phone.length()>20) p.phone=p.phone.substring(0,20);
+        p.area=isBlank(area)?"Chennai":area.trim();
+        if(p.area.length()>120) p.area=p.area.substring(0,120);
+        p.vehicle=isBlank(vehicle)?"Bike":vehicle.trim();
+        if(p.vehicle.length()>120) p.vehicle=p.vehicle.substring(0,120);
+        p.online=false; p.active=true; p.linkedUserId=userId;
+        p.rating=0; p.trips=0;
+        p.createdAt=Instant.now(); p.updatedAt=Instant.now();
+        return p;
+    }
     // ---- partner dashboards (role checked in the controller;
     //      account link + ownership enforced here) ----
     /**
@@ -760,9 +827,11 @@ public class OrderService {
     /**
      * Resolve the delivery-partner row for a DELIVERY account: the row
      * whose linkedUserId is this user, else the row whose id is the
-     * account's riderId (auth stores it as text; a non-numeric riderId
-     * simply cannot match a row id). No matching row is an honest 404;
-     * a riderId pointing at a row linked to a different user is 403.
+     * account's riderId. An existing account with no matching profile
+     * (blank, legacy non-numeric, or stale riderId) auto-creates one on
+     * first delivery load and links it back to auth (idempotent and
+     * race-safe via the unique linked_user_id index). A riderId pointing
+     * at a row linked to a different user stays 403.
      */
     private DeliveryPartner requireDeliveryPartner(Long userId){
         var account=authClient.requireUser(userId);
@@ -771,11 +840,16 @@ public class OrderService {
         if(account.role()!=null&&!"DELIVERY".equals(account.role()))
             throw ApiException.forbidden("Delivery access required");
         var linked=partners.findFirstByLinkedUserIdOrderByIdAsc(userId);
-        if(linked.isPresent()) return linked.get();
+        if(linked.isPresent()){
+            DeliveryPartner p=linked.get();
+            if(isBlank(account.riderId()))
+                authClient.linkRider(userId,p.id,false);
+            return p;
+        }
         Long riderRowId=null;
         if(!isBlank(account.riderId())){
             try{ riderRowId=Long.parseLong(account.riderId().trim()); }
-            catch(NumberFormatException ignored){ /* text rider ids match no row */ }
+            catch(NumberFormatException ignored){ /* stale text id: auto-create below */ }
         }
         if(riderRowId!=null){
             var byRiderId=partners.findById(riderRowId);
@@ -784,16 +858,30 @@ public class OrderService {
                 if(p.linkedUserId!=null&&!p.linkedUserId.equals(userId))
                     throw ApiException.forbidden(
                         "This delivery profile is linked to another account");
+                if(p.linkedUserId==null){
+                    p.linkedUserId=userId; p.updatedAt=Instant.now();
+                    partners.save(p);
+                }
                 return p;
             }
         }
-        throw ApiException.notFound("Delivery partner profile",userId);
+        // First load with no profile: auto-create + link both ways.
+        DeliveryPartner p=newDeliveryProfile(userId,account.name(),
+            account.mobile(),null,null);
+        try{ partners.saveAndFlush(p); }
+        catch(org.springframework.dao.DataIntegrityViolationException race){
+            p=partners.findFirstByLinkedUserIdOrderByIdAsc(userId)
+                .orElseThrow(()->new ApiException(ErrorCode.SERVICE_UNAVAILABLE,
+                    "Delivery profile could not be created right now; please retry"));
+        }
+        authClient.linkRider(userId,p.id,!isBlank(account.riderId()));
+        return p;
     }
     /** First self-service touch of a riderId-matched row records the link. */
     private void linkIfNeeded(DeliveryPartner p,Long userId){
         if(p.linkedUserId==null){ p.linkedUserId=userId; partners.save(p); }
     }
-    @Transactional(readOnly=true)
+    @Transactional
     public DeliveryPartnerView deliveryProfile(Long userId){
         return partnerView(requireDeliveryPartner(userId),activeOrderCounts());
     }
@@ -830,7 +918,7 @@ public class OrderService {
     }
     /** Orders assigned to me (any status) plus the unassigned
      *  WAITING_PARTNER_ASSIGNMENT pool I can claim, newest first. */
-    @Transactional(readOnly=true)
+    @Transactional
     public List<OrderView> deliveryOrders(Long userId){
         DeliveryPartner p=requireDeliveryPartner(userId);
         Map<Long,Order> visible=new LinkedHashMap<>();
@@ -841,7 +929,7 @@ public class OrderService {
         return visible.values().stream().sorted(OrderService::newestFirst)
             .map(o->view(o,false)).toList();
     }
-    @Transactional(readOnly=true)
+    @Transactional
     public AdminOrderDetail deliveryOrderDetail(Long userId,String orderCode){
         DeliveryPartner p=requireDeliveryPartner(userId);
         Order o=requireOrder(orderCode);
