@@ -48,6 +48,13 @@ public class Restaurant {
     @Column(name = "open_now", nullable = false)
     private boolean openNow = true;
 
+    /**
+     * Admin soft-deactivate flag (V4). Inactive restaurants are hidden
+     * from every public catalog read; deactivating also clears openNow.
+     */
+    @Column(name = "active", nullable = false)
+    private boolean active = true;
+
     @Column(name = "distance_km", nullable = false, precision = 4, scale = 1)
     private BigDecimal distanceKm;
 
@@ -88,6 +95,25 @@ public class Restaurant {
     public int getOfferPercent() { return offerPercent; }
     public boolean isPureVeg() { return pureVeg; }
     public boolean isOpenNow() { return openNow; }
+    public boolean isActive() { return active; }
     public BigDecimal getDistanceKm() { return distanceKm; }
     public String getImageUrl() { return imageUrl; }
+
+    // Setters for catalog admin edits (CatalogAdminService validates
+    // before applying; entities stay dumb).
+    public void setArea(Area area) { this.area = area; }
+    public void setName(String name) { this.name = name; }
+    public void setCuisines(String cuisines) { this.cuisines = cuisines; }
+    public void setRating(BigDecimal rating) { this.rating = rating; }
+    public void setRatingCount(int ratingCount) { this.ratingCount = ratingCount; }
+    public void setDeliveryTimeMin(int deliveryTimeMin) { this.deliveryTimeMin = deliveryTimeMin; }
+    public void setDeliveryTimeMax(int deliveryTimeMax) { this.deliveryTimeMax = deliveryTimeMax; }
+    public void setCostForTwo(int costForTwo) { this.costForTwo = costForTwo; }
+    public void setOfferText(String offerText) { this.offerText = offerText; }
+    public void setOfferPercent(int offerPercent) { this.offerPercent = offerPercent; }
+    public void setPureVeg(boolean pureVeg) { this.pureVeg = pureVeg; }
+    public void setOpenNow(boolean openNow) { this.openNow = openNow; }
+    public void setActive(boolean active) { this.active = active; }
+    public void setDistanceKm(BigDecimal distanceKm) { this.distanceKm = distanceKm; }
+    public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
 }
