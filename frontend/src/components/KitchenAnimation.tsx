@@ -17,7 +17,7 @@ export function KitchenAnimation({ status, restaurantName }: {
   const stage =
     status === 'DELIVERED' ? 'delivered'
     : ['PARTNER_ASSIGNED', 'PICKED_UP', 'ON_THE_WAY', 'NEARBY'].includes(status) ? 'rider'
-    : ['ACCEPTED', 'PREPARING'].includes(status) ? 'cooking'
+    : ['ACCEPTED', 'PREPARING', 'WAITING_PARTNER_ASSIGNMENT'].includes(status) ? 'cooking'
     : status === 'CANCELLED' ? 'cancelled'
     : 'placed';
 
@@ -25,7 +25,9 @@ export function KitchenAnimation({ status, restaurantName }: {
     stage === 'placed' ? 'Order received — the kitchen has your ticket'
     : stage === 'cooking' ? (status === 'ACCEPTED'
         ? 'Accepted — the tawa is heating up'
-        : 'On the tawa, then packed fresh on a banana leaf')
+        : status === 'WAITING_PARTNER_ASSIGNMENT'
+          ? 'Packed fresh — waiting for partner assignment'
+          : 'On the tawa, then packed fresh on a banana leaf')
     : stage === 'rider' ? (status === 'PARTNER_ASSIGNED'
         ? 'Your rider is heading to the kitchen'
         : 'Your rider is on the way with your food')
