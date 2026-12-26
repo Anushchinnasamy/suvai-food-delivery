@@ -37,7 +37,9 @@ const Arrow = ({ className = 'h-5 w-5' }: { className?: string }) => (
  * right with a curved edge, red Login/Register toggle, mobile OTP.
  * All auth flows (register / OTP / password) unchanged.
  */
-export function AuthScreen({ onDone, onGuest }: { onDone: () => void; onGuest: () => void }) {
+export function AuthScreen({ onDone, onGuest, onPartnerLogin }: {
+  onDone: () => void; onGuest: () => void; onPartnerLogin?: () => void;
+}) {
   const [mode, setMode] = useState<Mode>('login');
   const [step, setStep] = useState<Step>('form');
   const [name, setName] = useState('');
@@ -279,6 +281,14 @@ export function AuthScreen({ onDone, onGuest }: { onDone: () => void; onGuest: (
                     <>Login with <span className="text-[#d81f12]">password</span> instead</>
                   )}
                   <Arrow className="h-4 w-4 text-suvai-muted" />
+                </button>
+              )}
+
+              {onPartnerLogin && (
+                <button onClick={onPartnerLogin}
+                  className="mx-auto mt-6 block text-sm font-medium text-suvai-muted transition hover:text-suvai-ink">
+                  Restaurant, delivery or admin?{' '}
+                  <span className="font-semibold underline underline-offset-4">Partner login</span>
                 </button>
               )}
             </div>
