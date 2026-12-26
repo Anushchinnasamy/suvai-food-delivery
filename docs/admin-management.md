@@ -55,7 +55,8 @@ require a JWT at the gateway (excluded from public catalog browsing).
   refund/COD/notification side effects as the customer flow
 - `POST /orders/{code}/assign {deliveryPartnerId}` — partner must be
   active + online; assignment stored on the order (`assigned_partner_id`,
-  `assigned_at`); from PREPARING the order moves to PARTNER_ASSIGNED
+  `assigned_at`); from PREPARING/WAITING_PARTNER_ASSIGNMENT the order
+  moves to PARTNER_ASSIGNED
 - `GET /orders/{code}` — complete order detail for the admin
   click-through view: stored order (items, bill, payment, instructions,
   status-event timeline, assigned partner, COD amount to collect) plus
@@ -66,8 +67,12 @@ require a JWT at the gateway (excluded from public catalog browsing).
   failures degrade to the stored order data, never an error.
 - `POST /orders/{code}/unassign` — before pickup only
 
-Orders in PREPARING with no assigned partner no longer auto-advance;
-they wait for admin assignment. Customer tracking shows the assigned
+Background progression moves orders PLACED → ACCEPTED → PREPARING →
+WAITING_PARTNER_ASSIGNMENT (labelled "Waiting for partner assignment")
+and stops there until an admin assigns a partner; after assignment it
+completes PARTNER_ASSIGNED → PICKED_UP → ON_THE_WAY → NEARBY →
+DELIVERED server-side (default pickup 2m, delivered ~5m after
+assignment), even with no browser open. Customer tracking shows the assigned
 partner (name/phone/vehicle) synced from the order; the simulated
 partner remains only as a fallback for unassigned orders already past
 PARTNER_ASSIGNED.
