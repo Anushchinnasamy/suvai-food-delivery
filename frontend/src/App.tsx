@@ -230,6 +230,26 @@ export default function App() {
     }
   }
 
+  /* Skip / continue as guest: always land on customer home with a
+   * clean stack, never back on partner login (the previous screen).
+   * Any partner session/intent is cleared; a customer session, if one
+   * somehow exists, is left alone. Login stays available from home. */
+  function handleGuestSkip() {
+    pendingAddRef.current = null;
+    setGuestPrompt(null);
+    setReturnToCheckout(false);
+    setNotice(null);
+    if (dashboardKindForRole(user?.role) || user?.mustChangePassword
+        || dashboardKindForRole(currentUser()?.role)
+        || currentUser()?.mustChangePassword) {
+      clearSession();
+      setUser(null);
+      setServerCart(null);
+      setUnread(0);
+    }
+    replace({ kind: 'home' }, []);
+  }
+
   function handlePartnerDone(partner: UserView) {
     setUser(partner);
     const kind = dashboardKindForRole(partner.role) ?? 'home';
@@ -470,12 +490,12 @@ export default function App() {
 
   if (view.kind === 'auth') {
     return <>{overlays}<AuthScreen onDone={handleLoginDone}
-      onGuest={() => { pendingAddRef.current = null; goBack(); }}
+      onGuest={handleGuestSkip}
       onPartnerLogin={() => go({ kind: 'partner' })} /></>;
   }
   if (view.kind === 'partner') {
     return <>{overlays}<PartnerLoginScreen onDone={handlePartnerDone}
-      onCustomerLogin={() => go({ kind: 'auth' })} /></>;
+      onCustomerLogin={() => go({ kind: 'auth' })} onGuest={handleGuestSkip} /></>;
   }
   if (ownDashboard) {
     // Only the partner's own dashboard shell — no customer header,
