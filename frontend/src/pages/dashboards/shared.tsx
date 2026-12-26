@@ -314,12 +314,72 @@ export function StatusPill({ status }: { status: string }) {
   );
 }
 
-export function OrderCard({ order, actions, footer, onOpen }: {
+
+/** Prominent assigned-delivery-partner card for an order. Shows the
+ *  partner's name, phone, vehicle, area, online state and assigned
+ *  time, or the waiting state when nobody is assigned yet. */
+export function DeliveryPartnerCard({ order }: { order: OrderView }) {
+  const partner = order.deliveryPartner;
+  if (!partner) {
+    const finished = ['DELIVERED', 'CANCELLED'].includes(order.status);
+    return (
+      <div className={`mt-3 rounded-card border px-4 py-3 ${finished
+        ? 'border-suvai-border bg-suvai-surface text-suvai-muted'
+        : 'border-[#E5B7AE] bg-[#FDF1EF] text-[#9C2B1B]'}`}>
+        <p className="text-[11px] font-extrabold uppercase tracking-wide">Delivery partner</p>
+        <p className="mt-0.5 font-display text-base font-extrabold">
+          {finished ? 'No delivery partner was assigned'
+            : 'Waiting for partner assignment'}
+        </p>
+        {!finished && (
+          <p className="text-xs font-semibold">
+            Admin will assign a partner; their details will appear here.
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-card border border-[#B9D2C0] bg-[#EEF6F0] px-4 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#176B34]">
+            Delivery partner
+          </p>
+          <p className="mt-0.5 truncate font-display text-lg font-extrabold text-suvai-ink">
+            {partner.name}
+          </p>
+        </div>
+        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${partner.online
+          ? 'bg-[#176B34] text-white' : 'bg-suvai-cream text-suvai-muted'}`}>
+          <span aria-hidden className={`h-2 w-2 rounded-full ${partner.online ? 'bg-white' : 'bg-suvai-muted'}`} />
+          {partner.online ? 'Online' : 'Offline'}
+        </span>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+        <span className="text-suvai-muted">Phone</span>
+        <a className="text-right font-bold underline" href={`tel:${partner.phone}`}>{partner.phone}</a>
+        <span className="text-suvai-muted">Vehicle</span>
+        <span className="text-right font-semibold">{partner.vehicle || '—'}</span>
+        <span className="text-suvai-muted">Area</span>
+        <span className="text-right font-semibold">{partner.area || '—'}</span>
+        {order.assignedAt && (<>
+          <span className="text-suvai-muted">Assigned</span>
+          <span className="text-right font-semibold">{timeLabel(order.assignedAt)}</span>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+export function OrderCard({ order, actions, footer, onOpen, showPartner }: {
   order: OrderView;
   actions?: ReactNode;
   footer?: ReactNode;
   /** Opens the complete order detail (partner detail endpoint). */
   onOpen?: () => void;
+  /** Show the prominent delivery-partner card (restaurant orders). */
+  showPartner?: boolean;
 }) {
   return (
     <article className="rounded-card border border-suvai-border bg-suvai-cream/60 p-4">
@@ -358,6 +418,7 @@ export function OrderCard({ order, actions, footer, onOpen }: {
           )}
         </span>
       </div>
+      {showPartner && <DeliveryPartnerCard order={order} />}
       {footer}
       {actions && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}
     </article>
@@ -844,13 +905,10 @@ export function OrderDetailView({ detail }: { detail: AdminOrderDetail }) {
             {detail.restaurant.phone && <DetailRow label="Restaurant phone" value={detail.restaurant.phone} />}
             <DetailRow label="Payment" value={`${prettyEnum(o.paymentMethod)} · ${prettyEnum(o.paymentStatus)}`} />
             {o.paymentRef && <DetailRow label="Payment ref" value={o.paymentRef} />}
-            {o.deliveryPartner
-              ? <DetailRow label="Delivery partner" value={`${o.deliveryPartner.name} · ${o.deliveryPartner.phone}${o.deliveryPartner.vehicle ? ` · ${o.deliveryPartner.vehicle}` : ''}`} />
-              : <DetailRow label="Delivery partner" value="Not assigned yet" />}
-            {o.assignedAt && <DetailRow label="Assigned at" value={timeLabel(o.assignedAt)} />}
           </DetailSection>
         </div>
       </div>
+      <DeliveryPartnerCard order={o} />
       {detail.group && (
         <DetailSection title={`Group order ${detail.group.code}`}>
           <DetailRow label="Host" value={detail.group.hostName} />
