@@ -13,6 +13,8 @@ Admin (X-User-Role: ADMIN): GET/POST/PUT/DELETE /api/v1/orders/admin/
 delivery-partners[/{id}] (DELETE deactivates), GET /admin/orders?search=&status=,
 GET /admin/stats (headline counts/revenue plus chart aggregations:
 14-day IST trend, ordersByStatus, topRestaurants, ordersByCity,
-partnerWorkload, vegSplit), POST /admin/orders/{code}/status|assign|unassign. Orders carry
+partnerWorkload, vegSplit), GET /admin/orders/{code} (complete detail:
+order + customer/restaurant/group enrichment, COD collect amount),
+POST /admin/orders/{code}/status|assign|unassign. Orders carry
 deliveryPartner + assignedAt; demo progression waits in PREPARING until a
 partner is assigned (assigning moves PREPARING -> PARTNER_ASSIGNED).
