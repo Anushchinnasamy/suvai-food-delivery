@@ -111,6 +111,10 @@ services:
         value: https://suvai-food-delivery.vercel.app
       - key: DEMO_OTP_ENABLED
         value: "true"
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_TEMP_PASSWORD
+        sync: false
       - key: AUTH_SERVICE_URI
         value: https://suvai-auth.onrender.com
       - key: AUTH_SERVICE_URL
