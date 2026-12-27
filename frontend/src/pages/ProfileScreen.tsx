@@ -384,7 +384,7 @@ function Addresses({ toast, compact = false }: { toast: (m: string) => void; com
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ label: 'Home', flat: '', street: '', landmark: '', city: 'Chennai', pinCode: '', receiverName: '', receiverPhone: '', isDefault: false });
   const load = useCallback(() => {
-    api.get<AddressView[]>('/api/v1/profile/addresses').then(setList).catch((e) => toast(err(e, 'Could not load addresses')));
+    api.getFresh<AddressView[]>('/api/v1/profile/addresses').then(setList).catch((e) => toast(err(e, 'Could not load addresses')));
   }, [toast]);
   useEffect(load, [load]);
   function startEdit(a?: AddressView) {
@@ -399,6 +399,15 @@ function Addresses({ toast, compact = false }: { toast: (m: string) => void; com
     && (!form.isDefault || a.isDefault) && a.id !== editing?.id)
     || (!!editing && addressKey(editing) === addressKey(form) && editing.isDefault === form.isDefault);
   async function save() {
+    if (!form.flat.trim() || !form.street.trim() || !form.city.trim()) {
+      toast('Please fill flat, street and city'); return;
+    }
+    if (form.pinCode && !/^\d{6}$/.test(form.pinCode.trim())) {
+      toast('Please enter a valid 6-digit PIN code'); return;
+    }
+    if (form.receiverPhone && !/^[6-9]\d{9}$/.test(form.receiverPhone.replace(/\D/g, '').slice(-10))) {
+      toast('Please enter a valid 10-digit receiver phone'); return;
+    }
     if (saving || alreadySaved) { if (alreadySaved) toast('Already saved'); return; }
     setSaving(true);
     try {

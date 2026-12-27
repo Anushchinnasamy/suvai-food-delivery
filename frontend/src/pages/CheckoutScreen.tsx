@@ -75,8 +75,8 @@ export function CheckoutScreen({ cart, user, selectedAddressId, onAddressSelecte
   function fillAddress(a: {label:string;flat:string;street:string;landmark:string|null;city:string;pinCode:string|null;receiverName:string|null;receiverPhone:string|null}) {
     setLabel(a.label || 'Home'); setFlat(a.flat || ''); setStreet(a.street || '');
     setLandmark(a.landmark ?? ''); setCity(a.city || 'Chennai'); setPin(a.pinCode ?? '');
-    if (a.receiverName) setReceiver(a.receiverName);
-    if (a.receiverPhone) setPhone(a.receiverPhone);
+    setReceiver(a.receiverName || user.name);
+    setPhone(a.receiverPhone || user.mobile || '');
     addrDirty.current = false;
   }
   useEffect(() => {

@@ -81,7 +81,7 @@ const CATEGORY_DISH_SEARCH: Record<string, { keyword: string; meals: MealTag[]; 
  * kolam pattern, brass-ring sadhya hero, deep green / gold /
  * terracotta. All data/functionality unchanged. Guests can browse.
  */
-export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNotifications, unread = 0, searchSignal = 0, cartCount = 0, onCart, onGroupOrder, savedAddresses = [], selectedAddressId = null, onSelectAddress }: {
+export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNotifications, unread = 0, searchSignal = 0, cartCount = 0, onCart, onGroupOrder, savedAddresses = [], selectedAddressId = null, onSelectAddress, area, areas: areaNames, onAreaChange }: {
   user: UserView | null;
   onOpenRestaurant: (id: number) => void;
   onLogin: () => void;
@@ -95,10 +95,13 @@ export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNoti
   savedAddresses?: AddressView[];
   selectedAddressId?: number | null;
   onSelectAddress?: (id: number | null) => void;
+  area: string;
+  areas: string[];
+  onAreaChange: (name: string) => void;
 }) {
-  const [areas, setAreas] = useState<AreaView[]>([]);
-  const [area, setArea] = useState<string>(() => localStorage.getItem('suvai.area') ?? '');
-  const chooseArea = (name: string) => { setArea(name); if (name) localStorage.setItem('suvai.area', name); else localStorage.removeItem('suvai.area'); };
+  // Area state lives in App (single source for every header).
+  const areas = areaNames.map((name) => ({ name } as AreaView));
+  const chooseArea = onAreaChange;
   const [categories, setCategories] = useState<CategoryView[]>([]);
   const [restaurants, setRestaurants] = useState<RestaurantView[]>([]);
   const [search, setSearch] = useState('');
@@ -177,7 +180,6 @@ export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNoti
   }, [user]);
 
   useEffect(() => {
-    api.get<AreaView[]>('/api/v1/catalog/areas').then(setAreas).catch(() => {});
     api.get<CategoryView[]>('/api/v1/catalog/categories').then(setCategories).catch(() => {});
   }, []);
 

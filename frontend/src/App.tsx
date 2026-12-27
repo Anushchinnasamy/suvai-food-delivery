@@ -284,7 +284,10 @@ export default function App() {
     const refreshToken = localStorage.getItem('suvai.refreshToken');
     if (refreshToken) await api.post('/api/v1/auth/logout', { refreshToken }).catch(() => {});
     const wasPartner = !!dashboardKindForRole(user?.role);
-    clearSession(); setUser(null); setServerCart(null); setSavedAddresses([]); setSelectedAddressId(null); setUnread(0); setLocalCart([]);
+    clearSession(); setUser(null); setServerCart(null); setSavedAddresses([]);
+    setSelectedAddressId(null); setUnread(0); setLocalCart([]);
+    setPlacedOrder(null); setNotice(null); setReplacePrompt(null);
+    setGuestPrompt(null); pendingAddRef.current = null; setReturnToCheckout(false);
     replace(wasPartner ? { kind: 'partner' } : { kind: 'home' }, []);
   }
 
@@ -424,7 +427,7 @@ export default function App() {
         </div>
       )}
       {view.kind !== 'auth' && view.kind !== 'partner' && !dashboardKindForRole(user?.role) && (
-        <AiTasteAssistant area={area} loggedIn={!!user}
+        <AiTasteAssistant key={user?.id ?? 'guest'} area={area} loggedIn={!!user}
           onAdd={(dish, restaurant) => void handleQty(dish, restaurant, 1)}
           onOpenRestaurant={(id) => go({ kind: 'menu', restaurantId: id })} />
       )}
@@ -539,7 +542,7 @@ export default function App() {
     </div></>;
   }
   if (view.kind === 'checkout' && user && serverCart && serverCart.itemCount > 0) {
-    return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><CheckoutScreen cart={serverCart} user={user} selectedAddressId={selectedAddressId} onAddressSelected={chooseAddress}
+    return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><CheckoutScreen key={user.id} cart={serverCart} user={user} selectedAddressId={selectedAddressId} onAddressSelected={chooseAddress}
       onBack={goBack} onPlaced={(order) => void handlePlaced(order)}
       onHome={() => replace({ kind: 'home' }, [])}
       onTrack={(orderCode) => replace({ kind: 'tracking', orderCode }, [{ kind: 'home' }, { kind: 'orders' }])}
@@ -609,7 +612,8 @@ export default function App() {
         unread={unread} searchSignal={searchSignal} cartCount={cartCount} onCart={openCart}
         onGroupOrder={() => go({ kind: 'group' })}
         savedAddresses={savedAddresses} selectedAddressId={selectedAddressId}
-        onSelectAddress={chooseAddress} /></div>
+        onSelectAddress={chooseAddress} area={area} areas={areas}
+        onAreaChange={chooseArea} /></div>
     </>
   );
 }

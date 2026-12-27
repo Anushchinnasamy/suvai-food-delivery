@@ -465,17 +465,13 @@ export function GroupOrderScreen({ userName, userId, loggedIn, onBack, onLogin, 
     [split, group],
   );
   const sameId = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b);
-  const myNames = [userName, displayName].map((n) => (n || '').trim().toLowerCase()).filter(Boolean);
   const hostMember = group?.members.find((m) => m.host) ?? null;
+  // Host identity by authenticated user id only — never by stored
+  // codes or display name (another user on this device must not
+  // inherit host controls).
   const isHost = !!group && loggedIn && (
     sameId(group.hostUserId, userId)
-    || group.members.some((m) => m.host && sameId(m.userId, userId))
-    // Fallbacks for older stored sessions / id type mismatches: the
-    // backend still enforces host-only checkout, so showing the
-    // button to the named host is safe.
-    || readHostCodes().includes(group.code.toUpperCase())
-    || (!!hostMember && myNames.includes(hostMember.name.trim().toLowerCase()))
-    || (!!group.hostName && myNames.includes(group.hostName.trim().toLowerCase())));
+    || group.members.some((m) => m.host && sameId(m.userId, userId)));
   const effectivePerPerson = perPerson
     ?? (group && group.members.length ? group.grandTotal / group.members.length : null);
 

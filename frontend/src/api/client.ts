@@ -290,7 +290,8 @@ function ttlFor(path: string): number {
   return 0;
 }
 
-export function clearApiCache() { getCache.clear(); inFlight.clear(); }
+let cacheGeneration = 0;
+export function clearApiCache() { cacheGeneration++; getCache.clear(); inFlight.clear(); }
 
 function invalidateAfterMutation() {
   // Clear everything, catalog included: admin CRUD changes restaurants
@@ -301,8 +302,14 @@ function invalidateAfterMutation() {
 function fetchAndStore<T>(path: string): Promise<T> {
   const existing = inFlight.get(path);
   if (existing) return existing as Promise<T>;
+  const generation = cacheGeneration;
   const p = apiFetch<T>(path)
-    .then((data) => { getCache.set(path, { at: Date.now(), data }); return data; })
+    .then((data) => {
+      // A response started under a previous account must never
+      // populate the next account's cache.
+      if (generation === cacheGeneration) getCache.set(path, { at: Date.now(), data });
+      return data;
+    })
     .finally(() => inFlight.delete(path));
   inFlight.set(path, p as Promise<unknown>);
   return p;
