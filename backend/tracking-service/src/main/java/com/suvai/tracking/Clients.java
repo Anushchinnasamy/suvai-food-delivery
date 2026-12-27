@@ -30,7 +30,7 @@ class OrderClient {
                  DeliveryPartner deliveryPartner) {}
     private final RestClient http;
     OrderClient(@Value("${suvai.order.base-url:http://localhost:8084}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     Order order(String code){
         try{ var r=http.get().uri("/api/v1/orders/internal/{c}",code).retrieve()
                 .body(new ParameterizedTypeReference<ApiResponse<Order>>() {});

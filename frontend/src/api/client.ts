@@ -93,8 +93,49 @@ export interface PartnerAccount {
   deliveryProfileCreated?: boolean;
 }
 
-export function saveSession(tokens: AuthTokens) {
+/** Every localStorage key that holds one user's data. Cleared on
+ *  logout and whenever a different user signs in, so saved
+ *  addresses / favourites / cart extras / group codes from one
+ *  account can never appear for another on the same device.
+ *  Theme, voice language and browsing area are device preferences,
+ *  not user data, and are kept. */
+const USER_SCOPED_KEYS = [
+  'suvai.savedAddress', 'suvai.favourites', 'suvai.localCart',
+  'suvai.cartCoupon', 'suvai.cartTip', 'suvai.cookingInstructions',
+  'suvai.pendingGroupCode', 'suvai.groupCode', 'suvai.groupName',
+  'suvai.groupHostCodes',
+];
+export function clearUserScopedLocalState() {
   clearApiCache();
+  try {
+    USER_SCOPED_KEYS.forEach((k) => localStorage.removeItem(k));
+    // Per-user selected-address entries for every account.
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('suvai.selectedAddressId.'))
+      .forEach((k) => localStorage.removeItem(k));
+  } catch { /* private mode */ }
+}
+/** Selected saved-address id, stored per user id. */
+export function selectedAddressIdFor(userId: number): number | null {
+  try {
+    const v = localStorage.getItem(`suvai.selectedAddressId.${userId}`);
+    const n = v ? Number(v) : NaN;
+    return Number.isFinite(n) ? n : null;
+  } catch { return null; }
+}
+export function saveSelectedAddressId(userId: number, addressId: number | null) {
+  try {
+    if (addressId) localStorage.setItem(`suvai.selectedAddressId.${userId}`, String(addressId));
+    else localStorage.removeItem(`suvai.selectedAddressId.${userId}`);
+  } catch { /* private mode */ }
+}
+
+export function saveSession(tokens: AuthTokens) {
+  // A different account signing in on this device must not inherit
+  // the previous account's local data or cached API responses.
+  const previous = currentUser();
+  if (previous && previous.id !== tokens.user.id) clearUserScopedLocalState();
+  else clearApiCache();
   localStorage.setItem(ACCESS_KEY, tokens.accessToken);
   localStorage.setItem(REFRESH_KEY, tokens.refreshToken);
   // The forced-change flag may arrive at the top level, on the user,
@@ -114,7 +155,7 @@ export function updateStoredUser(user: UserView) {
 }
 
 export function clearSession() {
-  clearApiCache();
+  clearUserScopedLocalState();
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);
   localStorage.removeItem(USER_KEY);
@@ -249,7 +290,7 @@ function ttlFor(path: string): number {
   return 0;
 }
 
-export function clearApiCache() { getCache.clear(); }
+export function clearApiCache() { getCache.clear(); inFlight.clear(); }
 
 function invalidateAfterMutation() {
   // Clear everything, catalog included: admin CRUD changes restaurants

@@ -14,6 +14,8 @@ spring:
   flyway:
     enabled: true
 suvai:
+  internal:
+    service-key: ${INTERNAL_SERVICE_KEY:}
   order:
     base-url: ${ORDER_SERVICE_URL:http://localhost:8084}
 management:

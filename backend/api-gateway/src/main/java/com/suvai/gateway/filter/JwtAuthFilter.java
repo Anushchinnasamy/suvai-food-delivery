@@ -57,9 +57,23 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     );
 
     private final JwtValidator validator;
+    private final String internalServiceKey;
 
-    public JwtAuthFilter(@Value("${suvai.gateway.jwt.secret}") String secret) {
+    public JwtAuthFilter(@Value("${suvai.gateway.jwt.secret}") String secret,
+            @Value("${suvai.internal.service-key:}") String internalServiceKey) {
         this.validator = new JwtValidator(secret);
+        this.internalServiceKey = internalServiceKey == null ? "" : internalServiceKey.trim();
+    }
+
+    JwtAuthFilter(String secret) { this(secret, ""); }
+
+    /** Downstream services only accept gateway/peer calls carrying
+     *  the shared internal key; inject ours (client value stripped). */
+    private void injectInternalKey(org.springframework.http.HttpHeaders headers) {
+        headers.remove(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER);
+        if (!internalServiceKey.isBlank()) {
+            headers.set(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, internalServiceKey);
+        }
     }
 
     @Override
@@ -80,7 +94,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
                         headers.remove(CorrelationIds.USER_ID_HEADER);
                         headers.remove(CorrelationIds.USER_ROLE_HEADER);
                         headers.remove(CorrelationIds.TOKEN_VERSION_HEADER);
-                        headers.remove(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER);
+                        injectInternalKey(headers);
                     }))
                     .build();
             return chain.filter(stripped);
@@ -105,7 +119,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
                     } else {
                         headers.remove(CorrelationIds.TOKEN_VERSION_HEADER);
                     }
-                    headers.remove(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER);
+                    injectInternalKey(headers);
                 }))
                 .build();
         return chain.filter(mutated);

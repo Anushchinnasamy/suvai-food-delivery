@@ -1,4 +1,5 @@
 package com.suvai.payment;
+import com.suvai.common.correlation.CorrelationIds;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -13,7 +14,7 @@ import java.util.Map;
 class OrderConfirmClient {
     private final RestClient http;
     OrderConfirmClient(@Value("${suvai.order.base-url:http://localhost:8084}") String base) {
-        http = RestClient.builder().baseUrl(base).build();
+        http = RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build();
     }
     void paymentConfirmed(String orderCode, String paymentRef) {
         try { http.post().uri("/api/v1/orders/internal/{c}/payment-confirmed", orderCode)

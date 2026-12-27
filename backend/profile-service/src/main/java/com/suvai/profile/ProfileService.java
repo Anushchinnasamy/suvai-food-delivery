@@ -159,8 +159,18 @@ public class ProfileService {
         if(!a.userId.equals(userId)) throw ApiException.forbidden("This address belongs to another user");
         return a; }
     private void validateAddress(AddressRequest r){
-        if(r==null||r.flat()==null||r.flat().isBlank()||r.street()==null||r.street().isBlank())
-            throw ApiException.validation("Flat and street are required",Map.of()); }
+        Map<String,String> errors=new LinkedHashMap<>();
+        if(r==null||r.flat()==null||r.flat().isBlank()) errors.put("flat","Flat / house number is required");
+        if(r==null||r.street()==null||r.street().isBlank()) errors.put("street","Street / area is required");
+        if(r!=null&&r.pinCode()!=null&&!r.pinCode().isBlank()&&!r.pinCode().trim().matches("\\d{6}"))
+            errors.put("pinCode","Valid 6-digit PIN code is required");
+        if(r!=null&&r.receiverPhone()!=null&&!r.receiverPhone().isBlank()){
+            String d=r.receiverPhone().replaceAll("[^0-9]","");
+            if(d.length()>10) d=d.substring(d.length()-10);
+            if(!d.matches("[6-9]\\d{9}")) errors.put("receiverPhone","Valid 10-digit phone is required");
+        }
+        if(!errors.isEmpty())
+            throw ApiException.validation("Delivery address is incomplete — please fill all required address fields",errors); }
     private void apply(Address a,AddressRequest r){
         a.label=r.label()==null||r.label().isBlank()?"Home":r.label().trim(); a.flat=r.flat().trim(); a.street=r.street().trim();
         a.landmark=r.landmark(); a.city=r.city()==null||r.city().isBlank()?"Chennai":r.city().trim();
@@ -203,7 +213,7 @@ public class ProfileService {
         if(amount<10||amount>10000)
             throw ApiException.validation("Add between Rs.10 and Rs.10,000",Map.of("amount",String.valueOf(amount)));
         applyWallet(userId,amount,"Wallet top-up (simulated)",null,
-            req.idempotencyKey()!=null?req.idempotencyKey():"topup-"+UUID.randomUUID());
+            "topup-"+userId+"-"+(req.idempotencyKey()!=null?req.idempotencyKey():UUID.randomUUID()));
         return wallet(userId); }
     /** Internal debit from order-service. Idempotent per order; balance-guarded. */
     @Transactional
@@ -223,7 +233,11 @@ public class ProfileService {
             req.reason()==null?"Wallet credit":req.reason(),req.orderId(),key)); }
     WalletTransaction applyWallet(Long userId,int signedAmount,String reason,String orderId,String idemKey){
         if(idemKey!=null){ var existing=walletTx.findByIdempotencyKey(idemKey);
-            if(existing.isPresent()) return existing.get(); } // replay: no double movement
+            if(existing.isPresent()){
+                if(!existing.get().userId.equals(userId))
+                    throw ApiException.conflict("Idempotency-Key already used");
+                return existing.get();
+            } } // replay: no double movement
         ProfileAccount a=ensureAccount(userId);
         int next=a.walletBalance+signedAmount;
         if(next<0) throw new ApiException(ErrorCode.UNPROCESSABLE,

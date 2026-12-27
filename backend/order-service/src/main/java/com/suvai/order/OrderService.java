@@ -158,11 +158,26 @@ public class OrderService {
         if(idempotencyKey==null||idempotencyKey.isBlank())
             throw ApiException.validation("Idempotency-Key header is required",Map.of("Idempotency-Key","required"));
         var existing=orders.findByIdempotencyKey(idempotencyKey);
-        if(existing.isPresent()) return viewWithPayment(existing.get()); // replay: same order, no double charge
-        if(req.flat()==null||req.flat().isBlank()||req.street()==null||req.street().isBlank()
-            ||req.receiverName()==null||req.receiverName().isBlank()
-            ||req.receiverPhone()==null||req.receiverPhone().replaceAll("[^0-9]","").length()<10)
-            throw ApiException.validation("Delivery address and receiver phone are required",Map.of());
+        if(existing.isPresent()){
+            if(!existing.get().userId.equals(userId))
+                throw ApiException.conflict("Idempotency-Key already used");
+            return viewWithPayment(existing.get()); // replay: same order, no double charge
+        }
+        // Checkout cannot proceed without a complete delivery address.
+        Map<String,String> addrErrors=new LinkedHashMap<>();
+        if(req.flat()==null||req.flat().isBlank()) addrErrors.put("flat","Flat / house number is required");
+        if(req.street()==null||req.street().isBlank()) addrErrors.put("street","Street / area is required");
+        if(req.city()==null||req.city().isBlank()) addrErrors.put("city","City is required");
+        if(req.pinCode()==null||!req.pinCode().trim().matches("\\d{6}"))
+            addrErrors.put("pinCode","Valid 6-digit PIN code is required");
+        if(req.receiverName()==null||req.receiverName().isBlank())
+            addrErrors.put("receiverName","Receiver name is required");
+        String phoneDigits=req.receiverPhone()==null?"":req.receiverPhone().replaceAll("[^0-9]","");
+        if(phoneDigits.length()>10) phoneDigits=phoneDigits.substring(phoneDigits.length()-10);
+        if(!phoneDigits.matches("[6-9]\\d{9}"))
+            addrErrors.put("receiverPhone","Valid 10-digit receiver phone is required");
+        if(!addrErrors.isEmpty())
+            throw ApiException.validation("Delivery address is incomplete — please fill all required address fields",addrErrors);
         var cart=cartClient.cart(userId);
         if(cart.items()==null||cart.items().isEmpty())
             throw new ApiException(ErrorCode.UNPROCESSABLE,"Your cart is empty");
@@ -260,7 +275,7 @@ public class OrderService {
     }
     private OrderView viewWithPayment(Order o){
         if(o.status.equals("PAYMENT_PENDING")){
-            var pays=paymentClient.byOrder(o.orderCode);
+            var pays=paymentClient.byOrder(o.userId,o.orderCode);
             if(!pays.isEmpty()) return view(o,true,pays.get(0));
         }
         return view(o,true);
@@ -323,7 +338,7 @@ public class OrderService {
     private OrderView cancelOrder(Order o,String note){
         if(!isLegal(o.status,"CANCELLED"))
             throw ApiException.conflict("Order can no longer be cancelled (status "+o.status+")");
-        if("PAID".equals(o.paymentStatus)){ paymentClient.refundByOrder(o.orderCode); o.paymentStatus="REFUNDED"; }
+        if("PAID".equals(o.paymentStatus)){ paymentClient.refundByOrder(o.userId,o.orderCode); o.paymentStatus="REFUNDED"; }
         else if(o.paymentStatus.equals("WALLET_DEBITED"))
             o.paymentStatus=walletClient.credit(o.userId,o.total,o.orderCode,"Refund for cancelled order")
                 ?"WALLET_REFUNDED":"WALLET_REFUND_PENDING";

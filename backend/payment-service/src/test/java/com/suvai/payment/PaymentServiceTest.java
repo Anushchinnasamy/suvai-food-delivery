@@ -33,9 +33,19 @@ class PaymentServiceTest {
         var first=svc.pay(1L,"same-key",req);
         var replay=svc.pay(1L,"same-key",req);
         assertEquals(first.id(),replay.id()); assertEquals(1,store.size());
-        var refunded=svc.refund(first.id(),null);
+        var refunded=svc.refund(1L,false,first.id(),null);
         assertEquals("REFUNDED",refunded.status()); assertEquals(500,refunded.refundedAmount());
-        var again=svc.refund(first.id(),null); // idempotent
+        var again=svc.refund(1L,false,first.id(),null); // idempotent
         assertEquals("REFUNDED",again.status()); assertEquals(500,again.refundedAmount());
+    }
+    @Test void otherUserCannotReadRefundOrReplayPayment(){
+        var svc=svc(new ArrayList<>());
+        var req=new PaymentService.PayRequest("ORD10",500,"UPI","a@okbank",null,null);
+        var mine=svc.pay(1L,"owner-key",req);
+        assertThrows(com.suvai.common.error.ApiException.class,()->svc.get(2L,false,mine.id()));
+        assertThrows(com.suvai.common.error.ApiException.class,()->svc.refund(2L,false,mine.id(),null));
+        assertTrue(svc.byOrder(2L,false,"ORD10").isEmpty());
+        assertThrows(com.suvai.common.error.ApiException.class,()->svc.pay(2L,"owner-key",req));
+        assertEquals(mine.id(),svc.get(1L,false,mine.id()).id());
     }
 }

@@ -19,6 +19,8 @@ management:
       exposure:
         include: health,info,metrics
 suvai:
+  internal:
+    service-key: ${INTERNAL_SERVICE_KEY:}
   payment:
     # razorpay | simulated; blank = razorpay when keys present, else simulated.
     provider: ${PAYMENT_PROVIDER:}

@@ -49,7 +49,11 @@ public class PaymentService {
         if(idempotencyKey==null||idempotencyKey.isBlank())
             throw ApiException.validation("Idempotency-Key header is required",Map.of("Idempotency-Key","required"));
         var existing=repo.findByIdempotencyKey(idempotencyKey);
-        if(existing.isPresent()) return view(existing.get());
+        if(existing.isPresent()){
+            if(!existing.get().userId.equals(userId))
+                throw ApiException.conflict("Idempotency-Key already used");
+            return view(existing.get());
+        }
         if(req.orderId()==null||req.amount()==null||req.amount()<=0)
             throw ApiException.validation("orderId and a positive amount are required",Map.of());
         String method=req.method()==null?"":req.method().toUpperCase(Locale.ROOT);
@@ -171,13 +175,19 @@ public class PaymentService {
         return Map.of("status","ok","event",event);
     }
     @Transactional
-    public PaymentView refund(Long paymentId, Integer amount){
+    public PaymentView refund(Long userId, boolean privileged, Long paymentId, Integer amount){
         Payment p=repo.findById(paymentId).orElseThrow(()->ApiException.notFound("Payment",paymentId));
+        requireOwner(userId,privileged,p);
         return doRefund(p,amount);
     }
+    private static void requireOwner(Long userId, boolean privileged, Payment p){
+        if(!privileged && (userId==null || !p.userId.equals(userId)))
+            throw ApiException.notFound("Payment",p.id);
+    }
     @Transactional
-    public PaymentView refundByOrder(String orderId, Integer amount){
+    public PaymentView refundByOrder(Long userId, boolean privileged, String orderId, Integer amount){
         Payment p=repo.findByOrderIdOrderByIdDesc(orderId).stream()
+            .filter(x->privileged || (userId!=null && x.userId.equals(userId)))
             .filter(x->x.status.equals("SUCCESS")||x.status.equals("PARTIALLY_REFUNDED"))
             .findFirst().orElseThrow(()->ApiException.notFound("Successful payment for order",orderId));
         return doRefund(p,amount);
@@ -197,11 +207,16 @@ public class PaymentService {
         return view(repo.save(p));
     }
     @Transactional(readOnly=true)
-    public PaymentView get(Long id){ return repo.findById(id).map(this::view)
-        .orElseThrow(()->ApiException.notFound("Payment",id)); }
+    public PaymentView get(Long userId, boolean privileged, Long id){
+        Payment p=repo.findById(id).orElseThrow(()->ApiException.notFound("Payment",id));
+        requireOwner(userId,privileged,p);
+        return view(p);
+    }
     @Transactional(readOnly=true)
-    public List<PaymentView> byOrder(String orderId){
-        return repo.findByOrderIdOrderByIdDesc(orderId).stream().map(this::view).toList(); }
+    public List<PaymentView> byOrder(Long userId, boolean privileged, String orderId){
+        return repo.findByOrderIdOrderByIdDesc(orderId).stream()
+            .filter(x->privileged || (userId!=null && x.userId.equals(userId)))
+            .map(this::view).toList(); }
     PaymentView view(Payment p){ boolean rzp="razorpay".equals(p.provider);
         return new PaymentView(p.id,p.orderId,p.userId,p.amount,p.method,p.status,
         p.gatewayRef,p.detailMasked,p.failureReason,p.refundedAmount,p.createdAt,p.provider,

@@ -1,4 +1,5 @@
 package com.suvai.cart;
+import com.suvai.common.correlation.CorrelationIds;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.suvai.common.api.ApiResponse;
 import com.suvai.common.error.ApiException;
@@ -16,7 +17,7 @@ public class CatalogClient {
                            int price, boolean veg, boolean restaurantOpen) {}
     private final RestClient http;
     public CatalogClient(@Value("${suvai.catalog.base-url:http://localhost:8082}") String baseUrl) {
-        this.http = RestClient.builder().baseUrl(baseUrl).build();
+        this.http = RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(baseUrl).build();
     }
     public DishInfo dish(Long dishId) {
         try {

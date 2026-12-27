@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { localImage } from '../utils/images';
 import { deliveryTimeLabel } from '../utils/format';
 import { matchesSearchQuery } from '../utils/searchNormalize';
-import { api, ApiClientError } from '../api/client';
+import { api, ApiClientError, currentUser } from '../api/client';
 import type { DishView, FavouriteView, MenuView } from '../api/types';
 import { ScrollRow } from '../components/ScrollRow';
 import { SmartImage, SuvaiSpinner } from '../components/Spinner';
@@ -106,24 +106,31 @@ export function MenuScreen({ restaurantId, onBack, quantities, onQty, onViewCart
     api.get<MenuView>(`/api/v1/catalog/restaurants/${restaurantId}/menu`)
       .then((m) => { setMenu(m); setActiveCategory('Recommended'); })
       .catch((e) => setError(e instanceof ApiClientError ? e.message : 'Could not load menu'));
-    try {
-      const favs: number[] = JSON.parse(localStorage.getItem('suvai.favourites') ?? '[]');
-      setIsFav(favs.includes(restaurantId));
-    } catch { /* guest */ }
-    api.get<FavouriteView[]>('/api/v1/profile/favourites')
-      .then((list) => setIsFav(list.some((f) => f.restaurantId === restaurantId)))
-      .catch(() => { /* guest: local state stands */ });
+    if (!currentUser()) {
+      try {
+        const favs: number[] = JSON.parse(localStorage.getItem('suvai.favourites') ?? '[]');
+        setIsFav(favs.includes(restaurantId));
+      } catch { /* guest */ }
+    } else {
+      // Logged in: only this user's backend favourites count.
+      setIsFav(false);
+      api.getFresh<FavouriteView[]>('/api/v1/profile/favourites')
+        .then((list) => setIsFav(list.some((f) => f.restaurantId === restaurantId)))
+        .catch(() => setIsFav(false));
+    }
   }, [restaurantId]);
 
   function toggleFavourite() {
     if (!menu) return;
     const next = !isFav;
     setIsFav(next);
-    try {
-      const favs: number[] = JSON.parse(localStorage.getItem('suvai.favourites') ?? '[]');
-      localStorage.setItem('suvai.favourites',
-        JSON.stringify(next ? [...new Set([...favs, restaurantId])] : favs.filter((id) => id !== restaurantId)));
-    } catch { /* ignore */ }
+    if (!currentUser()) {
+      try {
+        const favs: number[] = JSON.parse(localStorage.getItem('suvai.favourites') ?? '[]');
+        localStorage.setItem('suvai.favourites',
+          JSON.stringify(next ? [...new Set([...favs, restaurantId])] : favs.filter((id) => id !== restaurantId)));
+      } catch { /* ignore */ }
+    }
     (next
       ? api.post(`/api/v1/profile/favourites/${restaurantId}`, { name: menu.restaurant.name })
       : api.delete(`/api/v1/profile/favourites/${restaurantId}`)).catch(() => { /* guest */ });

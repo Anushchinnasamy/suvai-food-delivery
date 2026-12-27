@@ -33,7 +33,7 @@ class OrderClient {
 
     OrderClient(@Value("${suvai.order.base-url:http://localhost:8084}") String base,
                 @Value("${suvai.internal.service-key:}") String serviceKey) {
-        this.http = RestClient.builder().baseUrl(base).build();
+        this.http = RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build();
         this.serviceKey = serviceKey == null ? "" : serviceKey.trim();
     }
 

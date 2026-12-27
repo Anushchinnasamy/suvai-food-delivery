@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiClientError, prefetchMenu, type UserView } from '../api/client';
-import type { AreaView, CategoryView, DishCardView, FavouriteView, MealContextView, MealTag, PageResponse, RestaurantView } from '../api/types';
+import type { AddressView, AreaView, CategoryView, DishCardView, FavouriteView, MealContextView, MealTag, PageResponse, RestaurantView } from '../api/types';
 import { BottomNav, type NavTab } from '../components/BottomNav';
 import { localImage } from '../utils/images';
 import { deliveryTimeLabel } from '../utils/format';
@@ -81,7 +81,7 @@ const CATEGORY_DISH_SEARCH: Record<string, { keyword: string; meals: MealTag[]; 
  * kolam pattern, brass-ring sadhya hero, deep green / gold /
  * terracotta. All data/functionality unchanged. Guests can browse.
  */
-export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNotifications, unread = 0, searchSignal = 0, cartCount = 0, onCart, onGroupOrder }: {
+export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNotifications, unread = 0, searchSignal = 0, cartCount = 0, onCart, onGroupOrder, savedAddresses = [], selectedAddressId = null, onSelectAddress }: {
   user: UserView | null;
   onOpenRestaurant: (id: number) => void;
   onLogin: () => void;
@@ -92,6 +92,9 @@ export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNoti
   cartCount?: number;
   onCart?: () => void;
   onGroupOrder?: () => void;
+  savedAddresses?: AddressView[];
+  selectedAddressId?: number | null;
+  onSelectAddress?: (id: number | null) => void;
 }) {
   const [areas, setAreas] = useState<AreaView[]>([]);
   const [area, setArea] = useState<string>(() => localStorage.getItem('suvai.area') ?? '');
@@ -109,9 +112,24 @@ export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNoti
   const [offerIdx, setOfferIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Favourites are per-user: logged-in users get only their backend
+  // list; guest local favourites never carry into an account.
   const [favourites, setFavourites] = useState<number[]>(() => {
+    if (user) return [];
     try { return JSON.parse(localStorage.getItem('suvai.favourites') ?? '[]'); } catch { return []; }
   });
+  useEffect(() => {
+    if (!user) {
+      try { setFavourites(JSON.parse(localStorage.getItem('suvai.favourites') ?? '[]')); }
+      catch { setFavourites([]); }
+      return;
+    }
+    let cancelled = false;
+    api.getFresh<FavouriteView[]>('/api/v1/profile/favourites')
+      .then((list) => { if (!cancelled) setFavourites(list.map((f) => f.restaurantId)); })
+      .catch(() => { if (!cancelled) setFavourites([]); });
+    return () => { cancelled = true; };
+  }, [user]);
   const [tab, setTab] = useState('home');
   const [selectedCat, setSelectedCat] = useState('Biryani');
   // Meal-time dish picks: greeting/default tab from the local clock.
@@ -287,7 +305,8 @@ export function HomeScreen({ user, onOpenRestaurant, onLogin, onNavigate, onNoti
         onNavigate={(t) => { if (t === 'home') setTab('home'); onNavigate(t); }}
         onLogin={onLogin} onNotifications={onNotifications} unread={unread}
         area={area} areas={areas.map((a) => a.name)} onAreaChange={chooseArea}
-        cartCount={cartCount} onCart={onCart} onGroupOrder={onGroupOrder} />
+        cartCount={cartCount} onCart={onCart} onGroupOrder={onGroupOrder}
+        savedAddresses={savedAddresses} selectedAddressId={selectedAddressId} onSelectAddress={onSelectAddress} />
 
       <main className="mx-auto max-w-7xl px-4 sm:px-6">
         {/* ---------- Hero ---------- */}

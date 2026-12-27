@@ -1,5 +1,6 @@
 import type { UserView } from '../api/client';
 import type { NavTab } from './BottomNav';
+import type { AddressView } from '../api/types';
 import { LocationPicker } from './LocationPicker';
 import { CartButton, ThemeToggle } from './ThemeCart';
 
@@ -14,7 +15,8 @@ const BellIcon = () => (<svg width="20" height="20" viewBox="0 0 24 24" fill="no
  * top-[65px] (see MenuScreen search bar / rails).
  */
 export function AppHeader({ user, active, onNavigate, onLogin, onNotifications, unread = 0,
-  area, areas, onAreaChange, cartCount = 0, onCart, onGroupOrder }: {
+  area, areas, onAreaChange, cartCount = 0, onCart, onGroupOrder,
+  savedAddresses = [], selectedAddressId = null, onSelectAddress }: {
   user: UserView | null;
   active: 'home' | 'orders' | 'favourites' | 'group' | 'none';
   onNavigate: (t: NavTab) => void;
@@ -27,6 +29,9 @@ export function AppHeader({ user, active, onNavigate, onLogin, onNotifications, 
   cartCount?: number;
   onCart?: () => void;
   onGroupOrder?: () => void;
+  savedAddresses?: AddressView[];
+  selectedAddressId?: number | null;
+  onSelectAddress?: (id: number | null) => void;
 }) {
   const navBtn = (tab: 'home' | 'orders' | 'favourites', label: string) => (
     <button onClick={() => onNavigate(tab)}
@@ -67,7 +72,9 @@ export function AppHeader({ user, active, onNavigate, onLogin, onNotifications, 
         </nav>
 
         <div className="ml-auto flex items-center gap-2.5">
-          <LocationPicker area={area} areas={areas} onChange={onAreaChange} />
+          <LocationPicker area={area} areas={areas} onChange={onAreaChange}
+            savedAddresses={savedAddresses} selectedAddressId={selectedAddressId}
+            onSelectAddress={onSelectAddress} loggedIn={!!user} onLogin={onLogin} />
           {onGroupOrder && (
             <button onClick={onGroupOrder} aria-label="Group order" title="Group order"
               className={`flex h-10 w-10 items-center justify-center rounded-full border bg-suvai-surface shadow-card transition hover:border-suvai-gold active:scale-95 lg:hidden ${

@@ -129,12 +129,12 @@ class RazorpayPaymentTest {
         String sig=RazorpaySignatures.hmacSha256Hex(KEY_SECRET,"order_rzp4|pay_rzp4");
         f.svc.verifyRazorpay(7L,new PaymentService.VerifyRequest("order_rzp4","pay_rzp4",sig));
         when(f.razorpay.refund("pay_rzp4",40000)).thenReturn("rfnd_1");
-        var refunded=f.svc.refund(pending.id(),null);
+        var refunded=f.svc.refund(7L,false,pending.id(),null);
         assertEquals("REFUNDED",refunded.status()); assertEquals(400,refunded.refundedAmount());
         assertEquals("rfnd_1",f.store.get(0).razorpayRefundId);
         verify(f.razorpay).refund("pay_rzp4",40000);
         // Refund replay does not call Razorpay again.
-        f.svc.refund(pending.id(),null);
+        f.svc.refund(7L,false,pending.id(),null);
         verify(f.razorpay,times(1)).refund(anyString(),anyInt());
     }
 }

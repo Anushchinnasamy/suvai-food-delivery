@@ -1,4 +1,5 @@
 package com.suvai.catalog;
+import com.suvai.common.correlation.CorrelationIds;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.suvai.common.api.ApiResponse;
@@ -30,7 +31,7 @@ class AuthClient {
     private final RestClient http;
 
     AuthClient(@Value("${suvai.auth.base-url:http://localhost:8081}") String base) {
-        http = RestClient.builder().baseUrl(base).build();
+        http = RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build();
     }
 
     /** Internal user view, or 503 when auth-service cannot answer. */

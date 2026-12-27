@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiClientError, type UserView } from '../api/client';
 import type { AddressView, CartView, CouponView, OrderView, PaymentConfig, PaymentMethodView } from '../api/types';
-const LOCAL_ADDR_KEY='suvai.savedAddress';
 import { CART_COUPON_KEY, CART_TIP_KEY, COOKING_KEY } from './CartScreen';
 import { addressKey } from '../utils/format';
 import { SuvaiSpinner } from '../components/Spinner';
@@ -48,8 +47,11 @@ function slots(): { label: string; value: string | null }[] {
 }
 
 /** Model 1 checkout: address → payment → done, coupons, tip, Razorpay/simulated payment. */
-export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, onOrders }: {
-  cart: CartView; user: UserView; onBack: () => void;
+export function CheckoutScreen({ cart, user, selectedAddressId, onAddressSelected, onBack, onPlaced, onHome, onTrack, onOrders }: {
+  cart: CartView; user: UserView;
+  selectedAddressId?: number | null;
+  onAddressSelected?: (id: number | null) => void;
+  onBack: () => void;
   onPlaced: (order: OrderView) => void; onHome: () => void;
   onTrack: (orderCode: string) => void; onOrders: () => void;
 }) {
@@ -78,20 +80,18 @@ export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, 
     addrDirty.current = false;
   }
   useEffect(() => {
-    api.get<AddressView[]>('/api/v1/profile/addresses').then((list) => {
+    // Saved addresses come only from this user's backend profile —
+    // never from shared device storage (another account's address
+    // must not appear here). Navbar selection wins, then default.
+    api.getFresh<AddressView[]>('/api/v1/profile/addresses').then((list) => {
       setSaved(list);
-      const def = list.find((a) => a.isDefault) ?? list[0];
+      const def = list.find((a) => a.id === selectedAddressId)
+        ?? list.find((a) => a.isDefault) ?? list[0];
       if (def) { setSelectedAddrId(def.id); fillAddress(def); setMakeDefault(def.isDefault); }
-      else {
-        try { const raw = localStorage.getItem(LOCAL_ADDR_KEY);
-          if (raw) fillAddress(JSON.parse(raw)); } catch { /* ignore */ }
-      }
-    }).catch(() => {
-      try { const raw = localStorage.getItem(LOCAL_ADDR_KEY);
-        if (raw) fillAddress(JSON.parse(raw)); } catch { /* ignore */ }
-    });
+    }).catch(() => { /* leave the form blank for manual entry */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => { onAddressSelected?.(selectedAddrId); }, [selectedAddrId]); // eslint-disable-line react-hooks/exhaustive-deps
   const matchedSaved = saved.find((a) => addressKey(a) === addressKey({ label, flat, street, city, pinCode: pin }));
   const normF = (v?: string | null) => (v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
   const alreadySaved = !!matchedSaved && (!makeDefault || matchedSaved.isDefault)
@@ -107,7 +107,6 @@ export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, 
     setSavingAddr(true);
     const payload = { label, flat, street, landmark: landmark || null, city, pinCode: pin || null,
       receiverName: receiver || null, receiverPhone: phone || null, isDefault: makeDefault };
-    try { localStorage.setItem(LOCAL_ADDR_KEY, JSON.stringify(payload)); } catch { /* ignore */ }
     if (selectedAddrId && !addrDirty.current && !makeDefault) return;
     try {
       const savedAddr = selectedAddrId && addrDirty.current
@@ -120,7 +119,7 @@ export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, 
         .map((a) => savedAddr.isDefault ? { ...a, isDefault: false } : a);
         return [savedAddr, ...rest].sort((x, y) => Number(y.isDefault) - Number(x.isDefault)); });
       setAddrMsg(savedAddr.isDefault ? `${savedAddr.label} saved as your default address ✓` : `${savedAddr.label} address saved ✓`);
-    } catch { setAddrMsg('Address kept on this device; could not save to profile.'); }
+    } catch { setAddrMsg('Could not save address to your profile. Please retry.'); }
     finally { setSavingAddr(false); }
   }
   const [contactless, setContactless] = useState(false);
@@ -216,8 +215,28 @@ export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, 
     localStorage.removeItem(COOKING_KEY);
   }
 
+  const [addrError, setAddrError] = useState<string | null>(null);
+  const addressRef = useRef<HTMLElement>(null);
+  function validateAddress(): string | null {
+    if (!flat.trim()) return 'Please fill your flat / house number.';
+    if (!street.trim()) return 'Please fill your street / area.';
+    if (!city.trim()) return 'Please fill your city.';
+    if (!/^\d{6}$/.test(pin.trim())) return 'Please enter a valid 6-digit PIN code.';
+    if (!receiver.trim()) return 'Please fill the receiver name.';
+    if (!/^[6-9]\d{9}$/.test(phone.replace(/\D/g, '').slice(-10)))
+      return 'Please enter a valid 10-digit receiver phone number.';
+    return null;
+  }
   async function placeOrder() {
     if (state === 'processing') return; // duplicate-tap protection
+    const addrProblem = validateAddress();
+    if (addrProblem) {
+      setAddrError(addrProblem);
+      setError('Delivery address is incomplete — ' + addrProblem);
+      addressRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    setAddrError(null);
     setError(null); setState('processing');
     await persistAddress();
     await persistPaymentMethod();
@@ -395,7 +414,7 @@ export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, 
           {/* ---------- Left column ---------- */}
           <div className="flex min-w-0 flex-col gap-2.5 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
             {/* Address */}
-            <section className={`${cardCls} animate-fade-up p-3`} style={{ ...cardStyle, animationDelay: '40ms' }}>
+            <section ref={addressRef} className={`${cardCls} animate-fade-up scroll-mt-20 p-3`} style={{ ...cardStyle, animationDelay: '40ms' }}>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full font-display text-sm font-bold"
                   style={{ background: DEEP, color: CREAM }}>1</span>
@@ -412,6 +431,11 @@ export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, 
                   ))}
                 </div>
               </div>
+              {addrError && (
+                <div role="alert" className="animate-pop tone-danger mt-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold">
+                  Delivery address is incomplete — {addrError} Checkout cannot proceed until the address is filled.
+                </div>
+              )}
               {saved.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Saved addresses">
                   {saved.map((a) => (
@@ -430,15 +454,15 @@ export function CheckoutScreen({ cart, user, onBack, onPlaced, onHome, onTrack, 
                 </div>
               )}
               <div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-3">
-                <input className={inputCls} placeholder="Flat / house no. *" value={flat} onChange={(e) => { setFlat(e.target.value); addrDirty.current = true; }} />
-                <input className={inputCls} placeholder="Street / area *" value={street} onChange={(e) => { setStreet(e.target.value); addrDirty.current = true; }} />
+                <input className={inputCls} placeholder="Flat / house no. *" required aria-required="true" value={flat} onChange={(e) => { setFlat(e.target.value); addrDirty.current = true; }} />
+                <input className={inputCls} placeholder="Street / area *" required aria-required="true" value={street} onChange={(e) => { setStreet(e.target.value); addrDirty.current = true; }} />
                 <input className={inputCls} placeholder="Landmark" value={landmark} onChange={(e) => { setLandmark(e.target.value); addrDirty.current = true; }} />
                 <div className="flex gap-2.5">
-                  <input className={inputCls} placeholder="City" value={city} onChange={(e) => { setCity(e.target.value); addrDirty.current = true; }} />
-                  <input className={inputCls} placeholder="PIN" inputMode="numeric" value={pin} onChange={(e) => { setPin(e.target.value); addrDirty.current = true; }} />
+                  <input className={inputCls} placeholder="City *" required aria-required="true" value={city} onChange={(e) => { setCity(e.target.value); addrDirty.current = true; }} />
+                  <input className={inputCls} placeholder="PIN *" required aria-required="true" maxLength={6} inputMode="numeric" value={pin} onChange={(e) => { setPin(e.target.value); addrDirty.current = true; }} />
                 </div>
-                <input className={inputCls} placeholder="Receiver name *" value={receiver} onChange={(e) => { setReceiver(e.target.value); addrDirty.current = true; }} />
-                <input className={inputCls} placeholder="Receiver phone *" inputMode="tel" value={phone} onChange={(e) => { setPhone(e.target.value); addrDirty.current = true; }} />
+                <input className={inputCls} placeholder="Receiver name *" required aria-required="true" value={receiver} onChange={(e) => { setReceiver(e.target.value); addrDirty.current = true; }} />
+                <input className={inputCls} placeholder="Receiver phone *" required aria-required="true" inputMode="tel" value={phone} onChange={(e) => { setPhone(e.target.value); addrDirty.current = true; }} />
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <input className={`${inputCls} min-w-[220px] flex-1`} placeholder="Delivery instructions (Leave at door, Call on arrival…)"

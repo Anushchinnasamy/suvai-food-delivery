@@ -21,7 +21,7 @@ class CartClient {
     record Cart(Long id,Long userId,Long restaurantId,String restaurantName,List<Item> items,int itemCount,Bill bill) {}
     private final RestClient http;
     CartClient(@Value("${suvai.cart.base-url:http://localhost:8083}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     Cart cart(Long userId){
         try{ var r=http.get().uri("/api/v1/cart/internal/{u}",userId).retrieve()
                 .body(new ParameterizedTypeReference<ApiResponse<Cart>>() {});
@@ -40,7 +40,7 @@ class PaymentClient {
                    String provider,String razorpayKeyId,String razorpayOrderId,int amountPaise,boolean testMode) {}
     private final RestClient http;
     PaymentClient(@Value("${suvai.payment.base-url:http://localhost:8085}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     Payment pay(Long userId,String idempotencyKey,Map<String,Object> body){
         try{ var r=http.post().uri("/api/v1/payments")
                 .header(CorrelationIds.USER_ID_HEADER,String.valueOf(userId))
@@ -51,14 +51,16 @@ class PaymentClient {
         }catch(ApiException e){throw e;}catch(Exception e){
             throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE,"Payment service is unavailable; is it running on 8085?"); }
     }
-    java.util.List<Payment> byOrder(String orderCode){
-        try{ var r=http.get().uri("/api/v1/payments/by-order/{c}",orderCode).retrieve()
+    java.util.List<Payment> byOrder(Long userId,String orderCode){
+        try{ var r=http.get().uri("/api/v1/payments/by-order/{c}",orderCode)
+                .header(CorrelationIds.USER_ID_HEADER,String.valueOf(userId)).retrieve()
                 .body(new ParameterizedTypeReference<ApiResponse<java.util.List<Payment>>>() {});
             return r==null||r.data()==null?java.util.List.of():r.data();
         }catch(Exception e){ return java.util.List.of(); }
     }
-    void refundByOrder(String orderCode){
+    void refundByOrder(Long userId,String orderCode){
         try{ http.post().uri("/api/v1/payments/refund-by-order/{c}",orderCode)
+                .header(CorrelationIds.USER_ID_HEADER,String.valueOf(userId))
                 .body(Map.of()).retrieve().toBodilessEntity(); }
         catch(Exception e){ throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE,
             "Refund could not be processed right now; please retry cancellation"); }
@@ -68,7 +70,7 @@ class PaymentClient {
 class WalletClient {
     private final RestClient http;
     WalletClient(@Value("${suvai.profile.base-url:http://localhost:8088}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     /**
      * Phase 4: profile-service owns the wallet, so this really debits
      * (idempotent per order, balance-guarded). An insufficient-balance
@@ -102,7 +104,7 @@ class WalletClient {
 class NotificationClient {
     private final RestClient http;
     NotificationClient(@Value("${suvai.notification.base-url:http://localhost:8087}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     /** Best-effort: a notification failure must never break the order flow. */
     void notify(Long userId,String type,String title,String body,String orderCode){
         try{ http.post().uri("/api/v1/notifications/internal")
@@ -115,7 +117,7 @@ class NotificationClient {
 class ProfileClient {
     private final RestClient http;
     ProfileClient(@Value("${suvai.profile.base-url:http://localhost:8088}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     /** Best-effort delivered hook: loyalty points + referral reward in profile-service. */
     void orderDelivered(Long userId,String orderCode,int orderTotal){
         try{ http.post().uri("/api/v1/profile/internal/order-delivered")
@@ -137,7 +139,7 @@ class AuthClient {
     private final String serviceKey;
     AuthClient(@Value("${suvai.auth.base-url:http://localhost:8081}") String base,
                @Value("${suvai.internal.service-key:}") String serviceKey){
-        http=RestClient.builder().baseUrl(base).build();
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build();
         this.serviceKey=serviceKey==null?"":serviceKey.trim(); }
     /** Best-effort enrichment for the admin order detail; null when unavailable. */
     User user(Long userId){
@@ -183,7 +185,7 @@ class TrackingClient {
     record Tracking(String orderCode,String status,String deliveryOtp) {}
     private final RestClient http;
     TrackingClient(@Value("${suvai.tracking.base-url:http://localhost:8086}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     /**
      * The delivery OTP is a random 4-digit code generated and stored by
      * tracking-service (tracking_records.delivery_otp, created lazily on
@@ -216,7 +218,7 @@ class CatalogClient {
                       boolean openNow) {}
     private final RestClient http;
     CatalogClient(@Value("${suvai.catalog.base-url:http://localhost:8082}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     /** Best-effort enrichment; inactive restaurants 404 here and stay name-only. */
     Restaurant restaurant(Long restaurantId){
         try{ var r=http.get().uri("/api/v1/catalog/restaurants/{id}",restaurantId).retrieve()
@@ -239,7 +241,7 @@ class GroupClient {
                  java.time.Instant orderedAt) {}
     private final RestClient http;
     GroupClient(@Value("${suvai.cart.base-url:http://localhost:8083}") String base){
-        http=RestClient.builder().baseUrl(base).build(); }
+        http=RestClient.builder().defaultHeader(CorrelationIds.INTERNAL_SERVICE_KEY_HEADER, System.getenv().getOrDefault("INTERNAL_SERVICE_KEY","")).baseUrl(base).build(); }
     /** Null for solo orders (cart-service 404s) and when cart is unavailable. */
     Group byOrderCode(String orderCode){
         try{ var r=http.get().uri("/api/v1/cart/groups/internal/by-order/{code}",orderCode)

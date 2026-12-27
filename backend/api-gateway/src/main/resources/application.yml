@@ -41,6 +41,8 @@ spring:
             - Path=/api/v1/profile/**,/api/v1/wallet/**,/api/v1/referrals/**
 
 suvai:
+  internal:
+    service-key: ${INTERNAL_SERVICE_KEY:}
   gateway:
     jwt:
       # Dev-only default. Always override JWT_SECRET outside local development.

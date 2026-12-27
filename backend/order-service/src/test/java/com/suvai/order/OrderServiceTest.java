@@ -127,7 +127,7 @@ class OrderServiceTest {
         o.status="PLACED";
         var cancelled=svc.cancel(7L,"SUV123");
         assertEquals("CANCELLED",cancelled.status()); assertEquals("REFUNDED",cancelled.paymentStatus());
-        verify(pay).refundByOrder("SUV123");
+        verify(pay).refundByOrder(anyLong(),"SUV123");
         o.status="PREPARING";
         assertThrows(ApiException.class,()->svc.cancel(7L,"SUV123"));
     }
@@ -399,7 +399,7 @@ class OrderServiceTest {
             new OrderService.AdminStatusRequest("CANCELLED"));
         assertEquals("CANCELLED",cancelled.status());
         assertEquals("REFUNDED",cancelled.paymentStatus());
-        verify(pay).refundByOrder("SUV2");
+        verify(pay).refundByOrder(anyLong(),"SUV2");
         // cancel is only legal before PREPARING, same as for customers
         assertThrows(ApiException.class,()->svc.adminTransition("SUV4",
             new OrderService.AdminStatusRequest("CANCELLED")));
@@ -628,7 +628,7 @@ class OrderServiceTest {
             new OrderService.StatusRequest("CANCELLED"));
         assertEquals("CANCELLED",rejected.status());
         assertEquals("REFUNDED",rejected.paymentStatus());
-        verify(pay).refundByOrder("SUVR");
+        verify(pay).refundByOrder(anyLong(),"SUVR");
         assertThrows(ApiException.class,()->svc.restaurantTransition(50L,"SUV1",
             new OrderService.StatusRequest("CANCELLED")));
     }

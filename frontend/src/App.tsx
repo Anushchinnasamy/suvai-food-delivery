@@ -20,8 +20,8 @@ import { dashboardKindForRole, type DashboardKind } from './pages/dashboards/sha
 import { WelcomeSplash } from './components/WelcomeSplash';
 import { OrderPlacedCelebration } from './components/OrderPlacedCelebration';
 import { useAutoDismiss } from './hooks/useAutoDismiss';
-import { api, ApiClientError, clearSession, currentUser, prefetch, type UserView } from './api/client';
-import { localBill, type AreaView, type CartView, type DishView, type LocalCartItem, type OrderView, type RestaurantView } from './api/types';
+import { api, ApiClientError, clearSession, currentUser, prefetch, saveSelectedAddressId, selectedAddressIdFor, type UserView } from './api/client';
+import { localBill, type AddressView, type AreaView, type CartView, type DishView, type LocalCartItem, type OrderView, type RestaurantView } from './api/types';
 
 type View = { kind: 'auth' } | { kind: 'partner' } | { kind: 'home' } | { kind: 'menu'; restaurantId: number }
   | { kind: 'cart' } | { kind: 'checkout' } | { kind: 'orders' } | { kind: 'favourites' } | { kind: 'tracking'; orderCode: string }
@@ -141,6 +141,30 @@ export default function App() {
     setArea(name);
     if (name) localStorage.setItem('suvai.area', name); else localStorage.removeItem('suvai.area');
   };
+  // Saved addresses for the navbar "Deliver to" field: loaded fresh
+  // from this user's backend profile only; cleared on logout/switch.
+  const [savedAddresses, setSavedAddresses] = useState<AddressView[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<number | null>(null);
+  const chooseAddress = useCallback((id: number | null) => {
+    setSelectedAddressId(id);
+    const u = currentUser();
+    if (u) saveSelectedAddressId(u.id, id);
+  }, []);
+  useEffect(() => {
+    if (!user || dashboardKindForRole(user.role)) {
+      setSavedAddresses([]); setSelectedAddressId(null); return;
+    }
+    let cancelled = false;
+    api.getFresh<AddressView[]>('/api/v1/profile/addresses').then((list) => {
+      if (cancelled) return;
+      setSavedAddresses(list);
+      const stored = selectedAddressIdFor(user.id);
+      const pick = list.find((a) => a.id === stored)
+        ?? list.find((a) => a.isDefault) ?? list[0] ?? null;
+      setSelectedAddressId(pick ? pick.id : null);
+    }).catch(() => { if (!cancelled) { setSavedAddresses([]); setSelectedAddressId(null); } });
+    return () => { cancelled = true; };
+  }, [user]);
   useEffect(() => {
     api.get<AreaView[]>('/api/v1/catalog/areas')
       .then((list) => setAreas(list.map((a) => a.name))).catch(() => {});
@@ -260,7 +284,7 @@ export default function App() {
     const refreshToken = localStorage.getItem('suvai.refreshToken');
     if (refreshToken) await api.post('/api/v1/auth/logout', { refreshToken }).catch(() => {});
     const wasPartner = !!dashboardKindForRole(user?.role);
-    clearSession(); try { localStorage.removeItem(PENDING_GROUP_KEY); } catch { /* noop */ } setUser(null); setServerCart(null);
+    clearSession(); setUser(null); setServerCart(null); setSavedAddresses([]); setSelectedAddressId(null); setUnread(0); setLocalCart([]);
     replace(wasPartner ? { kind: 'partner' } : { kind: 'home' }, []);
   }
 
@@ -485,7 +509,8 @@ export default function App() {
       onNavigate={navigate} onLogin={() => go({ kind: 'auth' })}
       onNotifications={() => go({ kind: 'profile', section: 'notifications' })}
       unread={unread} area={area} areas={areas} onAreaChange={chooseArea}
-      cartCount={cartCount} onCart={openCart} onGroupOrder={() => go({ kind: 'group' })} />
+      cartCount={cartCount} onCart={openCart} onGroupOrder={() => go({ kind: 'group' })}
+      savedAddresses={savedAddresses} selectedAddressId={selectedAddressId} onSelectAddress={chooseAddress} />
   ) : null;
 
   if (view.kind === 'auth') {
@@ -514,7 +539,7 @@ export default function App() {
     </div></>;
   }
   if (view.kind === 'checkout' && user && serverCart && serverCart.itemCount > 0) {
-    return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><CheckoutScreen cart={serverCart} user={user}
+    return <>{overlays}{appHeader}<div key={view.kind} className="animate-screen"><CheckoutScreen cart={serverCart} user={user} selectedAddressId={selectedAddressId} onAddressSelected={chooseAddress}
       onBack={goBack} onPlaced={(order) => void handlePlaced(order)}
       onHome={() => replace({ kind: 'home' }, [])}
       onTrack={(orderCode) => replace({ kind: 'tracking', orderCode }, [{ kind: 'home' }, { kind: 'orders' }])}
@@ -582,7 +607,9 @@ export default function App() {
         onLogin={() => go({ kind: 'auth' })} onNavigate={navigate}
         onNotifications={() => go({ kind: 'profile', section: 'notifications' })}
         unread={unread} searchSignal={searchSignal} cartCount={cartCount} onCart={openCart}
-        onGroupOrder={() => go({ kind: 'group' })} /></div>
+        onGroupOrder={() => go({ kind: 'group' })}
+        savedAddresses={savedAddresses} selectedAddressId={selectedAddressId}
+        onSelectAddress={chooseAddress} /></div>
     </>
   );
 }
