@@ -15,13 +15,12 @@ spring:
     enabled: true
 suvai:
   internal:
-    service-key: ${INTERNAL_SERVICE_KEY:}
-  order:
-    base-url: ${ORDER_SERVICE_URL:http://localhost:8084}
-  internal:
     # Shared secret for service-to-service internal endpoints
     # (delivery profile auto-create / rider-link backfill). Must match
     # order-service; set INTERNAL_SERVICE_KEY anywhere real.
+    service-key: ${INTERNAL_SERVICE_KEY:}
+  order:
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8084}
   auth:
     jwt:
       # Must match the gateway. Dev-only default; override JWT_SECRET anywhere real.

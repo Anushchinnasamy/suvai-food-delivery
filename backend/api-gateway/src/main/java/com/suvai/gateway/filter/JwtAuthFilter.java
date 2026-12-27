@@ -2,6 +2,7 @@ package com.suvai.gateway.filter;
 
 import com.suvai.common.correlation.CorrelationIds;
 import com.suvai.gateway.security.JwtValidator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -59,6 +60,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     private final JwtValidator validator;
     private final String internalServiceKey;
 
+    @Autowired
     public JwtAuthFilter(@Value("${suvai.gateway.jwt.secret}") String secret,
             @Value("${suvai.internal.service-key:}") String internalServiceKey) {
         this.validator = new JwtValidator(secret);
