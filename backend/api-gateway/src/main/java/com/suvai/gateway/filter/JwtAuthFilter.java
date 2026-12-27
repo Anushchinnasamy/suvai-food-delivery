@@ -65,7 +65,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
         this.internalServiceKey = internalServiceKey == null ? "" : internalServiceKey.trim();
     }
 
-    JwtAuthFilter(String secret) { this(secret, ""); }
+    public JwtAuthFilter(String secret) { this(secret, ""); }
 
     /** Downstream services only accept gateway/peer calls carrying
      *  the shared internal key; inject ours (client value stripped). */
